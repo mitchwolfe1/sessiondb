@@ -1,5 +1,6 @@
 use crate::{
-    config::{ConfiguredSource, SyncOptions, expand, private_dir},
+    config::{ConfiguredSource, FileStamp, SyncOptions, expand, private_dir},
+    privacy::{self, Eligibility, LaunchRules},
     state::{LocalState, Pending},
 };
 use anyhow::{Context, Result, bail};
@@ -14,7 +15,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs::OpenOptions,
-    io::{Read, Write},
+    io::{BufReader, Read, Seek, Write},
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
@@ -29,6 +30,13 @@ pub async fn ensure_source(
     configured: &ConfiguredSource,
 ) -> Result<Source> {
     let root = expand(&configured.root)?;
+    if privacy::private_store(&root)
+        || root
+            .canonicalize()
+            .is_ok_and(|p| privacy::private_store(&p))
+    {
+        bail!("private harness stores cannot be registered for sync");
+    }
     let configured_root = root.to_str().context("native store root must be UTF-8")?;
     if let Some(id) = state
         .registration(
@@ -149,6 +157,9 @@ pub struct SourceReport {
     pub deferred_tail_files: usize,
     pub deferred_changing_files: usize,
     pub cached_rejections: usize,
+    pub excluded_files: usize,
+    pub unknown_launch_directory_files: usize,
+    pub withheld_pending_files: usize,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub rejections: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -168,11 +179,20 @@ pub async fn source(
         source_id: source.id,
         ..Default::default()
     };
-    // Resolve saved snapshots before later local bytes can replace them.
+    let rules = Arc::new(LaunchRules::new(
+        options
+            .exclude_dirs
+            .iter()
+            .flat_map(privacy::ExcludedDirectory::roots),
+    )?);
+    let pending = state.pending(source.id).await?;
+    let (eligible, mut withheld) = classify_pending(pending, source.harness, rules.clone()).await?;
+    report.withheld_pending_files = withheld.len();
+    // Resolve eligible saved snapshots before later local bytes can replace them.
     resume(
         client,
         state,
-        state.pending(source.id).await?,
+        eligible,
         options,
         quiet,
         &mut report,
@@ -207,6 +227,8 @@ pub async fn source(
         .cloned()
         .collect();
     let index = ScanIndex {
+        harness: source.harness,
+        rules,
         remote,
         attempted_failures,
         max_bytes: info.limits.max_file_bytes,
@@ -216,6 +238,8 @@ pub async fn source(
     };
     let scan =
         tokio::task::spawn_blocking(move || scan(&root, source_id, &pending_root, index)).await??;
+    report.excluded_files = scan.excluded;
+    report.unknown_launch_directory_files = scan.unknown;
     report.deferred_tail_files = scan.deferred;
     report.deferred_changing_files = scan.changing;
     report.cached_rejections = scan.cached_rejections;
@@ -228,7 +252,17 @@ pub async fn source(
     if let Some(staging) = scan.staging {
         // From this point SQLite may commit references even if the caller is interrupted.
         let _ = staging.keep();
-        state.save_pending(&scan.files).await?;
+        // A public rewrite can supersede a withheld snapshot at the same path.
+        // Otherwise keep the exact saved bytes, even if the native file moved.
+        let replaced: Vec<_> = scan
+            .files
+            .iter()
+            .filter_map(|next| withheld.remove(&next.metadata.path))
+            .collect();
+        state.save_pending(&scan.files, &replaced).await?;
+        for old in replaced {
+            remove_snapshot(state, &old.snapshot)?;
+        }
         resume(
             client,
             state,
@@ -242,12 +276,46 @@ pub async fn source(
     }
     Ok(report)
 }
+async fn classify_pending(
+    pending: Vec<Pending>,
+    harness: Harness,
+    rules: Arc<LaunchRules>,
+) -> Result<(Vec<Pending>, HashMap<String, Pending>)> {
+    if pending.is_empty() {
+        return Ok((pending, HashMap::new()));
+    }
+    tokio::task::spawn_blocking(move || {
+        let mut eligible = Vec::new();
+        let mut withheld = HashMap::new();
+        for file in pending {
+            let share = if privacy::private_store(Path::new(&file.metadata.path)) {
+                false
+            } else if rules.active() {
+                let snapshot =
+                    std::fs::File::open(&file.snapshot).context("pending snapshot is missing")?;
+                rules.classify(harness, BufReader::new(snapshot))? == Eligibility::Share
+            } else {
+                true
+            };
+            if share {
+                eligible.push(file);
+            } else {
+                withheld.insert(file.metadata.path.clone(), file);
+            }
+        }
+        Ok((eligible, withheld))
+    })
+    .await?
+}
+
 struct Scan {
     files: Vec<Pending>,
     staging: Option<tempfile::TempDir>,
     deferred: usize,
     changing: usize,
     cached_rejections: usize,
+    excluded: usize,
+    unknown: usize,
     forgotten: Vec<String>,
     watched: Option<HashMap<String, SeenFile>>,
 }
@@ -262,31 +330,14 @@ struct Catalog {
     files: Arc<HashMap<String, SourceFile>>,
 }
 
-#[derive(PartialEq, Eq)]
-struct FileStamp {
-    length: u64,
-    modified: std::time::SystemTime,
-    #[cfg(unix)]
-    identity: (u64, u64, i64, i64),
-}
-impl FileStamp {
-    fn read(meta: &std::fs::Metadata) -> Result<Self> {
-        #[cfg(unix)]
-        use std::os::unix::fs::MetadataExt;
-        Ok(Self {
-            length: meta.len(),
-            modified: meta.modified()?,
-            #[cfg(unix)]
-            identity: (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()),
-        })
-    }
-}
 struct SeenFile {
     stamp: FileStamp,
     length: u64,
     digest: String,
 }
 struct ScanIndex {
+    harness: Harness,
+    rules: Arc<LaunchRules>,
     remote: Arc<HashMap<String, SourceFile>>,
     attempted_failures: HashSet<String>,
     rejected: HashMap<String, (String, String)>,
@@ -300,7 +351,11 @@ fn scan(root: &Path, source: Uuid, pending_root: &Path, mut index: ScanIndex) ->
     }
     let mut staging: Option<tempfile::TempDir> = None;
     let mut paths = Vec::new();
-    for entry in walkdir::WalkDir::new(root).follow_links(false) {
+    for entry in walkdir::WalkDir::new(root)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|e| e.file_name() != privacy::PRIVATE_STORE)
+    {
         let entry = match entry {
             Err(e)
                 if index.previous.is_some()
@@ -319,6 +374,8 @@ fn scan(root: &Path, source: Uuid, pending_root: &Path, mut index: ScanIndex) ->
     let mut files = Vec::new();
     let mut deferred = 0;
     let mut changing = 0;
+    let mut excluded = 0;
+    let mut unknown = 0;
     let mut cached_rejections = 0;
     let mut watched = index.previous.as_ref().map(|_| HashMap::new());
     for path in paths {
@@ -338,14 +395,11 @@ fn scan(root: &Path, source: Uuid, pending_root: &Path, mut index: ScanIndex) ->
             use std::os::unix::fs::OpenOptionsExt;
             options.custom_flags(libc::O_NOFOLLOW);
         }
-        let file = match options.open(&path) {
+        let mut file = match options.open(&path) {
             Err(e) if watched.is_some() && e.kind() == std::io::ErrorKind::NotFound => continue,
             opened => opened.with_context(|| format!("read {}", path.display()))?,
         };
         let stamp = FileStamp::read(&file.metadata()?)?;
-        if stamp.length > index.max_bytes {
-            bail!("{} exceeds the server's file limit", path.display());
-        }
         let remote = index.remote.get(&relative);
         let accepted = |f: &SeenFile| {
             remote.is_some_and(|r| r.sha256 == f.digest && r.byte_length == f.length)
@@ -360,12 +414,32 @@ fn scan(root: &Path, source: Uuid, pending_root: &Path, mut index: ScanIndex) ->
             .as_mut()
             .and_then(|cache| cache.remove(&relative))
             .filter(|f| {
-                cfg!(unix) && f.stamp == stamp && (f.length == 0 || accepted(f) || rejected(f))
+                cfg!(unix)
+                    && stamp.length <= index.max_bytes
+                    && f.stamp == stamp
+                    && (f.length == 0 || accepted(f) || rejected(f))
             });
         let mut bytes = Vec::new();
         let seen = if let Some(cached) = cached {
             cached
         } else {
+            if index.rules.active() {
+                let reader = BufReader::new((&file).take(stamp.length.min(index.max_bytes)));
+                match index.rules.classify(index.harness, reader)? {
+                    Eligibility::Share => file.rewind()?,
+                    Eligibility::Excluded => {
+                        excluded += 1;
+                        continue;
+                    }
+                    Eligibility::Unknown => {
+                        unknown += 1;
+                        continue;
+                    }
+                }
+            }
+            if stamp.length > index.max_bytes {
+                bail!("{} exceeds the server's file limit", path.display());
+            }
             (&file).take(stamp.length).read_to_end(&mut bytes)?;
             if bytes.len() as u64 != stamp.length || FileStamp::read(&file.metadata()?)? != stamp {
                 if watched.is_some() {
@@ -444,6 +518,8 @@ fn scan(root: &Path, source: Uuid, pending_root: &Path, mut index: ScanIndex) ->
         deferred,
         changing,
         cached_rejections,
+        excluded,
+        unknown,
         forgotten: index.rejected.into_keys().collect(),
         watched,
     })
@@ -469,6 +545,7 @@ async fn resume(
             let file = tokio::fs::File::open(&pending.snapshot)
                 .await
                 .context("pending snapshot is missing")?;
+            options.check_upload_rules().await?;
             let receipt = match client
                 .upload_file(pending.source_id, &pending.metadata, file)
                 .await
@@ -563,10 +640,20 @@ pub fn detect() -> Vec<(Harness, PathBuf)> {
         (Harness::Codex, codex.join("sessions")),
         (Harness::Codex, codex.join("archived_sessions")),
         (Harness::Claude, claude.join("projects")),
-        (Harness::Pi, base.home_dir().join(".pi/agent/sessions")),
+        (
+            Harness::Pi,
+            std::env::var_os("PI_CODING_AGENT_SESSION_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    std::env::var_os("PI_CODING_AGENT_DIR")
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| base.home_dir().join(".pi/agent"))
+                        .join("sessions")
+                }),
+        ),
     ]
     .into_iter()
-    .filter(|(_, p)| p.is_dir())
+    .filter(|(_, p)| p.is_dir() && !privacy::private_store(p))
     .collect()
 }
 
@@ -593,6 +680,8 @@ mod watch_tests {
             version: "accepted".into(),
         };
         let index = |files, previous| ScanIndex {
+            harness: Harness::Codex,
+            rules: Arc::default(),
             remote: Arc::new(files),
             attempted_failures: HashSet::new(),
             rejected: HashMap::new(),
@@ -658,6 +747,8 @@ mod watch_tests {
         std::fs::write(root.path().join(path), bytes).unwrap();
         let hash = hex::encode(Sha256::digest(bytes));
         let index = |version: &str, watch: bool| ScanIndex {
+            harness: Harness::Codex,
+            rules: Arc::default(),
             remote: Arc::new(HashMap::new()),
             attempted_failures: HashSet::new(),
             max_bytes: 1024,

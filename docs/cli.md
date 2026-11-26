@@ -23,7 +23,7 @@ sessiondb sync --watch
 Download the archive for your OS and CPU and the accompanying `SHA256SUMS` from [GitHub Releases](https://github.com/mitchwolfe1/sessiondb/releases). This example verifies and installs a Linux x86-64 release from a fresh download directory.
 
 ```sh
-archive=sessiondb-v0.2.0-x86_64-unknown-linux-gnu.tar.gz
+archive=sessiondb-v0.4.0-x86_64-unknown-linux-gnu.tar.gz
 awk -v file="$archive" '$2 == file' SHA256SUMS | shasum -a 256 -c - && tar -xzf "$archive"
 cd "${archive%.tar.gz}"
 mkdir -p "$HOME/.local/bin"
@@ -37,10 +37,14 @@ Use the actual archive filename for your release. For a source installation, run
 ```sh
 ./scripts/install-harnesses
 sessiondb connect https://sessions.example.com --member ada
+# Optional with v0.4.0 or later, before the first upload
+# sessiondb sync exclude ~/personal ~/work/confidential
 sessiondb sources add --detect
 sessiondb sync install
 sessiondb config show --json
 ```
+
+Before enabling sync, teammates can run `sessiondb sync exclude ~/personal ~/work/confidential`. A one-off private session starts with `sessiondb private -- codex`, `sessiondb private -- claude`, or `sessiondb private -- pi`. See [local privacy](sync.md#local-privacy).
 
 The client stores the handle per server in `[members]`. Each native store has a device label, generated on first use or selected with `sources add --device-label LABEL`. During sync, the handle applies to all sources configured for that server on this client, including their earlier sessions. Check the source list before configuring a handle on a machine that also collected someone else's work. To label an offline source, use `sessiondb sources set-member SOURCE_ID ada`. To correct a label, use `sessiondb sources set-member SOURCE_ID ada --from prev-handle` and update the collecting client's configuration to match.
 
@@ -56,7 +60,8 @@ Sync [automatically installs newer client releases](sync.md#client-updates), inc
 | `search` | Keyword, semantic and hybrid excerpts with filters and pagination |
 | `messages` | `show` with optional context, `content` |
 | `sources` | `list`, `add`, `show`, `set-member`; collection starts/stops on the client |
-| `sync` | One pass, `--watch`, `install`, `start`, `stop`, `uninstall`, `status`, `logs [--follow]`, `rejected`, `retry` |
+| `sync` | One pass, `--watch`, `install`, `start`, `stop`, `uninstall`, `status`, `logs [--follow]`, `rejected`, `retry`, `exclude [DIR...]`, `include DIR...` |
+| `private` | Launch Codex, Claude Code or Pi with a private native session store |
 | `embeddings` | `create FILE`, `list`, `show ID`, `enable ID`, `disable ID` |
 | `connect SERVER_URL` | Verify and save the server URL and API key |
 | `projects` | Planned `list`, `create`, `show`, `update`; no archive lifecycle |

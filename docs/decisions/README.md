@@ -28,5 +28,6 @@ Decision records explain choices that affect several SessionDB components. Requi
 | [0022 On-demand access to session history](0022-on-demand-history.md) | Accepted direction | Agents retrieve original exchanges and cite evidence for past decisions |
 | [0023 Native hybrid search](0023-native-hybrid-search.md) | Implemented | Profile-scoped exchange and member vectors, exact cosine ranking and keyword rank fusion |
 | [0024 Team history](0024-team-history.md) | Accepted | Source attribution and member/device search across one shared collection |
+| [0025 Local sync exclusions](0025-local-sync-exclusions.md) | Accepted | Opt-out launch directories and private native stores on each workstation |
 
 An accepted direction does not mean every example field or default has been approved. Accept a proposed record after its assumptions and relevant open questions are reviewed. Supersede records with a new linked decision rather than erasing the rationale.

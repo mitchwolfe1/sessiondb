@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use sessiondb_types::{Harness, MemberHandle};
 use std::{
     collections::BTreeMap,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
@@ -61,6 +61,26 @@ pub struct ProjectRule {
     pub project: String,
     pub cwd_under: PathBuf,
 }
+#[derive(Clone, PartialEq, Eq)]
+pub struct FileStamp {
+    pub length: u64,
+    modified: std::time::SystemTime,
+    #[cfg(unix)]
+    identity: (u64, u64, i64, i64),
+}
+impl FileStamp {
+    pub fn read(meta: &std::fs::Metadata) -> Result<Self> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        Ok(Self {
+            length: meta.len(),
+            modified: meta.modified()?,
+            #[cfg(unix)]
+            identity: (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()),
+        })
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SyncOptions {
@@ -68,6 +88,10 @@ pub struct SyncOptions {
     pub auto_update: bool,
     pub reconcile_interval_seconds: u64,
     pub upload_concurrency: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub exclude_dirs: Vec<crate::privacy::ExcludedDirectory>,
+    #[serde(skip)]
+    loaded_from: Option<(PathBuf, FileStamp)>,
 }
 // Keep default configs readable by clients that predate automatic updates.
 fn is_true(value: &bool) -> bool {
@@ -79,9 +103,33 @@ impl Default for SyncOptions {
             auto_update: true,
             reconcile_interval_seconds: 60,
             upload_concurrency: 4,
+            exclude_dirs: Vec::new(),
+            loaded_from: None,
         }
     }
 }
+impl SyncOptions {
+    // A single backfill can outlive a configuration edit. Check again before
+    // handing each file to HTTP, including when the pass started with no rules.
+    pub async fn check_upload_rules(&self) -> Result<()> {
+        let Some((path, stamp)) = &self.loaded_from else {
+            return Ok(());
+        };
+        if FileStamp::read(&tokio::fs::metadata(path).await?)? != *stamp {
+            let text = tokio::fs::read_to_string(path).await?;
+            let now: StoredConfig = toml::from_str(&text).map_err(|_| {
+                anyhow::anyhow!("invalid client configuration in {}", path.display())
+            })?;
+            if now.sync.exclude_dirs != self.exclude_dirs {
+                bail!(
+                    "launch-directory exclusions changed during this pass; the next sync will apply them"
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
 pub fn default_config_path() -> PathBuf {
     ProjectDirs::from("", "", "sessiondb")
         .map(|d| d.config_dir().join("config.toml"))
@@ -106,13 +154,17 @@ pub async fn load(
     state_dir: &Path,
     explicit_server: Option<&str>,
 ) -> Result<FileConfig> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(FileConfig::default()),
         Err(e) => return Err(e).context("read client configuration"),
     };
+    let stamp = FileStamp::read(&file.metadata()?)?;
+    let mut text = String::new();
+    file.read_to_string(&mut text)
+        .context("read client configuration")?;
     // TOML's default error display quotes the input line, which can contain a key.
-    let stored: StoredConfig = toml::from_str(&text).map_err(|e: toml::de::Error| {
+    let mut stored: StoredConfig = toml::from_str(&text).map_err(|e: toml::de::Error| {
         let line = e
             .span()
             .and_then(|span| text.as_bytes().get(..span.start))
@@ -124,6 +176,7 @@ pub async fn load(
             path.display()
         )
     })?;
+    stored.sync.loaded_from = Some((path.to_owned(), stamp));
     let selected = stored.current_context.as_deref().unwrap_or("default");
     let default_url = stored
         .contexts

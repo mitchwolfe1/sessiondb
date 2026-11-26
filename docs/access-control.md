@@ -12,7 +12,7 @@ A collecting member is a self-reported source label. Every key holder can read a
 
 ## Safe collection and deployment
 
-The operator or client explicitly selects native stores to collect. Starting cwd and repository matching do not decide whether a session may be stored. Supporting-file allowlists avoid collecting unrelated credentials/configuration beside transcripts. Ingestion treats text as data and never executes recorded commands or follows arbitrary remote content URLs.
+The operator or client explicitly selects native stores to collect. Workstation [sync exclusions](sync.md#local-privacy) control which originals leave the device. Supporting-file allowlists avoid collecting unrelated credentials/configuration beside transcripts. Ingestion treats text as data and never executes recorded commands or follows arbitrary remote content URLs.
 
 Use separate instances, databases, and object namespaces when independent collections must remain isolated. A read-only application cannot be safely given the same key with an assumption of reduced rights. Secure remote transport with HTTPS; keep storage private and protect metrics separately at the operator's network boundary.
 

@@ -1,6 +1,6 @@
 # Automatic sync
 
-The client collects native Codex, Claude Code, and Pi stores, backfills history, and uploads later changes regardless of starting cwd or project labels. One-shot sync, foreground polling, and user-login services are implemented.
+The client collects native Codex, Claude Code, and Pi stores, backfills history, and uploads later changes. By default, all launch directories are eligible. One-shot sync, foreground polling, and user-login services are implemented.
 
 Status: accepted synchronous per-file protocol; see [ADR 0014](decisions/0014-sessions-and-synchronous-files.md).
 
@@ -11,6 +11,16 @@ Discover Codex under `CODEX_HOME` or `~/.codex`, including native archived sessi
 `sessiondb sync` runs one pass; `sessiondb sync --watch` reconciles periodically until interrupted. Stop the client/watch process to stop collection; there is no server pause flag. Local disappearance or an offline device does not remove accepted history.
 
 For active JSONL, capture a bounded snapshot through the last complete newline. Defer incomplete tail bytes until the next pass. Complete malformed lines remain in the captured snapshot and cause rejection; do not silently remove them. Preserve native parent/child/subagent files and allowlisted artifacts, without sweeping adjacent credential directories.
+
+## Local privacy
+
+These controls require client v0.4.0 or later. For a manual upgrade, stop the running watcher with `sessiondb sync stop`, install the new executable, save any exclusions, then run `sessiondb sync install`.
+
+Run `sessiondb sync exclude ~/personal ~/work/confidential` before the first sync to skip sessions launched in either directory or their descendants. The client matches complete path components against the native launch directory. The command saves both the supplied path and the current physical target of a symlink, so older sessions remain covered if the link moves. A later `cd` within a conversation does not change the decision. Rules apply to every configured server on this workstation. With rules configured, snapshots with an unknown launch directory stay on the device until the harness records it. Run `sessiondb sync exclude` to list rules and `sessiondb sync include ~/personal` to remove one.
+
+Sync checks backfills, appends, rewrites and saved retries. A previously queued snapshot covered by a rule stays local and counts toward pending files. A newly eligible rewrite can replace it. The watcher reloads rules on each pass. Changing a rule during a backfill stops further uploads under the old rules. Requests already in flight can finish. Already uploaded bytes remain available on the server. Removing a rule makes matching history eligible for the next backfill.
+
+For a private conversation from any directory, run `sessiondb private -- codex`, `sessiondb private -- claude`, or `sessiondb private -- pi`. These launch the local CLI with a separate native transcript store under its own harness home. Codex and Claude link existing file-based credentials and common settings. A profile-specific keychain may ask for a separate login. Pi uses its normal settings. The harness keeps its usual model connection. SessionDB skips the reserved `.sessiondb-private` directory even when a configured source contains it. Use the private launcher again to access that private history. [Local collection decision](decisions/0025-local-sync-exclusions.md)
 
 ## Client updates
 

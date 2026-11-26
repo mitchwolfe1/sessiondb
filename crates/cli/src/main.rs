@@ -1,4 +1,5 @@
 mod config;
+mod privacy;
 mod service;
 mod state;
 mod sync;
@@ -67,6 +68,12 @@ enum Command {
     Sessions {
         #[command(subcommand)]
         command: SessionCommand,
+    },
+    /// Launch a local harness with a private transcript store.
+    Private {
+        /// codex, claude, or pi, followed by its arguments.
+        #[arg(value_name = "COMMAND", required = true, num_args = 1.., trailing_var_arg = true, allow_hyphen_values = true)]
+        command: Vec<std::ffi::OsString>,
     },
     /// Find exchanges across accepted history.
     Search(SearchArgs),
@@ -291,6 +298,16 @@ impl ProvenanceArgs {
 
 #[derive(Subcommand)]
 enum SyncCommand {
+    /// Exclude launch directories and their descendants. Omit directories to list the rules.
+    Exclude {
+        #[arg(value_name = "DIR")]
+        directories: Vec<PathBuf>,
+    },
+    /// Remove launch-directory exclusions. Matching history becomes eligible for backfill.
+    Include {
+        #[arg(value_name = "DIR", required = true)]
+        directories: Vec<PathBuf>,
+    },
     /// Show the background service, last watch pass, and local sync counts.
     Status,
     /// Install and start a watcher for this server at user login.
@@ -396,6 +413,47 @@ async fn sync_status(state: &LocalState) -> Result<serde_json::Value> {
 
 async fn sync_command(args: &Cli, cmd: &SyncCommand) -> Result<()> {
     match cmd {
+        SyncCommand::Exclude { directories } | SyncCommand::Include { directories } => {
+            let _writer = (!directories.is_empty())
+                .then(|| config::write_lock(&args.config))
+                .transpose()?;
+            let mut config = load_config(args).await?;
+            if !directories.is_empty() {
+                let mut rules = std::collections::BTreeMap::new();
+                for rule in config.sync.exclude_dirs.drain(..) {
+                    let key =
+                        privacy::command_directory(&privacy::configured_directory(rule.path())?)?;
+                    rules.insert(key, rule);
+                }
+                for dir in directories {
+                    let path = privacy::command_directory(dir)?;
+                    if matches!(cmd, SyncCommand::Include { .. }) {
+                        rules.remove(&path);
+                    } else {
+                        rules
+                            .entry(path.clone())
+                            .or_insert_with(|| privacy::ExcludedDirectory::new(path));
+                    }
+                }
+                config.sync.exclude_dirs = rules.into_values().collect();
+                config::save(&args.config, &config)?;
+            }
+            let paths: Vec<_> = config
+                .sync
+                .exclude_dirs
+                .iter()
+                .map(privacy::ExcludedDirectory::path)
+                .collect();
+            return emit(args, &json!({"exclude_dirs":paths}), |out| {
+                if paths.is_empty() {
+                    writeln!(out, "No excluded launch directories")?;
+                }
+                for path in &paths {
+                    writeln!(out, "{}", clean(&path.display().to_string()))?;
+                }
+                Ok(())
+            });
+        }
         SyncCommand::Status => {
             let state = LocalState::open(&args.state_dir).await?;
             let value = sync_status(&state).await?;
@@ -640,6 +698,7 @@ async fn run(args: &Cli) -> Result<()> {
         return sync_command(args, cmd).await;
     }
     match &args.command {
+        Command::Private { command } => return privacy::launch(command),
         Command::Version => emit(args, &json!({"version":env!("CARGO_PKG_VERSION")}), |out| {
             writeln!(out, "sessiondb {}", env!("CARGO_PKG_VERSION"))
         })?,
@@ -660,6 +719,7 @@ async fn run(args: &Cli) -> Result<()> {
                 "member":selected.as_ref().and_then(|url| config.members.get(url)), "device_label": config.device_label,
                 "api_key":has_key.then_some("[redacted]"),"sources":config.sources,"sync":config.sync});
             value["sync"]["auto_update"] = config.sync.auto_update.into();
+            value["sync"]["exclude_dirs"] = json!(&config.sync.exclude_dirs);
             emit(args, &value, |out| {
                 writeln!(
                     out,
@@ -788,6 +848,19 @@ async fn run(args: &Cli) -> Result<()> {
                                 "{}: {} file(s) accepted",
                                 report.source_id, report.accepted_files
                             )?;
+                            if report.excluded_files
+                                + report.unknown_launch_directory_files
+                                + report.withheld_pending_files
+                                > 0
+                            {
+                                writeln!(
+                                    out,
+                                    "  {} excluded, {} awaiting a launch directory, {} queued snapshot(s) withheld",
+                                    report.excluded_files,
+                                    report.unknown_launch_directory_files,
+                                    report.withheld_pending_files
+                                )?;
+                            }
                         }
                         Ok(())
                     });

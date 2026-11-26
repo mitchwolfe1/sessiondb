@@ -130,8 +130,20 @@ impl LocalState {
             })
             .collect()
     }
-    pub async fn save_pending(&self, files: &[Pending]) -> Result<()> {
+    pub async fn save_pending(&self, files: &[Pending], replaced: &[Pending]) -> Result<()> {
         let mut tx = self.pool.begin().await?;
+        for old in replaced {
+            sqlx::query("DELETE FROM pending_files WHERE source_id=? AND path=? AND snapshot=?")
+                .bind(old.source_id.to_string())
+                .bind(&old.metadata.path)
+                .bind(
+                    old.snapshot
+                        .to_str()
+                        .context("snapshot path must be UTF-8")?,
+                )
+                .execute(&mut *tx)
+                .await?;
+        }
         for pending in files {
             sqlx::query("INSERT INTO pending_files(source_id,path,byte_length,sha256,expected_version,project_ids,snapshot) VALUES(?,?,?,?,?,?,?)")
                 .bind(pending.source_id.to_string())

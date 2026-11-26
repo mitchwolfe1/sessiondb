@@ -2,6 +2,8 @@
 
 Status: accepted direction; identity/access assumptions superseded by [0013](0013-instance-api-key.md). Date: 2026-11-15.
 
+[ADR 0025](0025-local-sync-exclusions.md) adds optional workstation exclusions to the default collection behavior.
+
 ## Decision
 
 Collect sessions from configured native harness stores independently of their starting directories. Keep recorded cwd as metadata. A session may have zero or more optional project associations, with explicit assignment/reassignment and optional initial matching rules.

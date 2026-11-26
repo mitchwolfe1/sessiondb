@@ -8,7 +8,11 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sessiondb_types::{ArtifactKind, FullContentBlock, Harness, HistoryBoundary, Origin, Role};
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    io::{self, BufRead},
+    path::PathBuf,
+};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -162,6 +166,48 @@ pub struct ParsedFile {
 pub fn complete_prefix(bytes: &[u8]) -> &[u8] {
     let end = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
     &bytes[..end]
+}
+
+/// Read the launch directory from a complete native metadata record.
+/// Ignore working directories in tool arguments and later turns. An absent
+/// or incomplete header can acquire a directory on a subsequent append.
+pub fn launch_directory(harness: Harness, mut reader: impl BufRead) -> io::Result<Option<PathBuf>> {
+    #[derive(Deserialize)]
+    struct Directory {
+        cwd: Option<PathBuf>,
+    }
+    #[derive(Deserialize)]
+    struct Header {
+        #[serde(rename = "type")]
+        kind: String,
+        cwd: Option<PathBuf>,
+        payload: Option<Directory>,
+    }
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        reader.read_until(b'\n', &mut line)?;
+        if !line.ends_with(b"\n") {
+            return Ok(None);
+        }
+        if line.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        if harness == Harness::Claude {
+            match serde_json::from_slice::<Directory>(&line) {
+                Ok(Directory { cwd: None }) => continue,
+                Ok(record) => return Ok(record.cwd),
+                Err(_) => return Ok(None),
+            }
+        }
+        return Ok(serde_json::from_slice::<Header>(&line)
+            .ok()
+            .and_then(|record| match (harness, record.kind.as_str()) {
+                (Harness::Codex, "session_meta") => record.payload?.cwd,
+                (Harness::Pi, "session") => record.cwd,
+                _ => None,
+            }));
+    }
 }
 
 /// The adapter boundary is independent of the catalog and object store.

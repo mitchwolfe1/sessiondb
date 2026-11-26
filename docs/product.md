@@ -8,7 +8,7 @@ Status: product direction with proposed v1 behavior. See the [delivery plan](roa
 
 ## Core capabilities
 
-**Collect sessions.** Discover supported harness stores, select sources, backfill existing history, and continue syncing as files change regardless of starting cwd. Collection works across multiple machines and recovers after disconnection.
+**Collect sessions.** Discover supported harness stores, select sources, backfill existing history, and continue syncing as files change. Each workstation can exclude launch directories or start an individual private session. Collection works across multiple machines and recovers after disconnection.
 
 **Read and query sessions.** List and filter sessions, read messages and tool activity, inspect relationships, update titles/tags and optional project associations, and export original or normalized data.
 

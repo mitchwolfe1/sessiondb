@@ -23,3 +23,5 @@ root = "~/.pi/agent/sessions"
 auto_update = true
 reconcile_interval_seconds = 60
 upload_concurrency = 4
+# Optional launch-directory exclusions on this workstation
+# exclude_dirs = ["~/personal", "~/work/confidential"]

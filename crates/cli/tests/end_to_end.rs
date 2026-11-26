@@ -2050,3 +2050,6 @@ mod hybrid;
 
 #[path = "end_to_end/team.rs"]
 mod team;
+
+#[path = "end_to_end/privacy.rs"]
+mod privacy;

@@ -28,12 +28,14 @@ Install the CLI from [GitHub Releases](https://github.com/mitchwolfe1/sessiondb/
 ```sh
 ./scripts/install-harnesses
 sessiondb connect https://sessions.example.com --member ada
+# Optional with v0.4.0 or later, before the first upload
+# sessiondb sync exclude ~/personal ~/work/confidential
 sessiondb sources add --detect
 sessiondb sync install
 sessiondb sync status
 ```
 
-`connect` prompts for the instance API key. On Linux and macOS, the background service syncs new and updated sessions from the selected stores regardless of their starting directory. It also keeps the CLI and agent integration up to date. Start a fresh agent session to use the skill. See [background sync](docs/sync.md#background-service) for logs and service management.
+`connect` prompts for the instance API key. On Linux and macOS, the background service syncs new and updated sessions from the selected stores. For an individual private session, run `sessiondb private -- codex` (also available for `claude` and `pi`). The watcher also keeps the CLI and agent integration up to date. See [local privacy](docs/sync.md#local-privacy). Start a fresh agent session to use the skill. See [background sync](docs/sync.md#background-service) for logs and service management.
 
 You can also browse conversations, read their messages, and export the original files directly.
 
