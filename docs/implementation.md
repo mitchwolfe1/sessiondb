@@ -1,42 +1,25 @@
 # Implementation status
 
-SessionDB has a server, CLI, and async SDK for authenticated per-file sync, original storage, session reads, keyword and optional hybrid search, artifacts, and native export across Codex, Claude Code, and Pi.
+`sessiondb --help` lists commands in the installed client. Authenticated `GET /v1/info` reports server capabilities and upload limits. The [OpenAPI contract](openapi.yaml) marks 15 baseline operations and 24 implemented operations.
 
 ## Available
 
-- [Local packaging and manual GitHub Releases](development.md#release-the-client) for workstation archives with harness setup files and SHA-256 checksums.
-- Eleven sessions-first domain tables originating in the immutable initial PostgreSQL migration, with forward deployed-data repairs.
-- API-mediated synchronous multipart upload: verify and fully normalize one file before HTTP 200, reject unsupported/malformed input as a whole, and safely recover lost responses.
-- S3 immutable originals/artifacts and age-based unreferenced-object cleanup.
-- Required nonempty instance key on every `/v1` operation, including info; equal full access for all correct-key clients.
-- [Workstation privacy controls](sync.md#local-privacy) for excluded launch directories and private harness sessions.
-- [Sync-time client updates](sync.md#client-updates) from checksummed platform releases, including the bundled harness installer.
-- Verified URL-based connections with per-server keys in a private client config, environment overrides, and CLI JSON.
-- Source registration, one-shot and polling watch sync, Linux systemd and macOS launchd user-service management, persistent rejection hashes, per-file snapshots/checkpoints, and `pending_files` recovery. A sync pass reports individual native-file rejections and continues collecting other files.
-- Native branch/subagent/inherited-history handling, typed content expansion, artifact reads, ranges, and native ZIP exports.
-- Codex inline message and tool-result images, reasoning configuration updates, and web page actions. Claude session and request metadata and tool-reference results.
-- Archive-wide PostgreSQL keyword search through the API, SDK and CLI, with compact source excerpts, filters, pagination and branch-aware reads around the matching message. The CLI’s `search --open-first` includes the first hit’s original exchange in the same invocation. The server gives visible answer text priority in bounded previews. Forward migrations 0004 and 0005 backfill accepted history and pack oversized blocks into whole-word passages.
-- Optional pgvector semantic and hybrid retrieval, immutable instance embedding profiles, restartable background indexing and scoped coverage.
-- [Prior-work search](search-and-embeddings.md#searching-prior-work) skips an identified active thread and ranks harness instructions below ordinary work.
-- Team-wide retrieval and source attribution, with member and device filters across all search modes and session lists. [Team setup](cli.md#set-up-a-teammate) covers clients and existing sources.
-- Readiness, request IDs, and optional aggregate request metrics.
+| Area | Implemented in this checkout |
+| --- | --- |
+| Collection | Codex, Claude Code and Pi backfill, one-shot sync, watch mode, Linux and macOS login services, saved snapshots and per-file recovery. [Sync](sync.md) |
+| Storage | PostgreSQL catalog, immutable S3 originals and artifacts, preserved rewrites, range reads and orphan cleanup. Unsupported records reject the whole file before storage. [Data model](data-model.md) |
+| Reading | Session lists, messages, branches, subagent and inherited-history references, full content and native ZIP exports. [CLI](cli.md#everyday-use) |
+| Search | PostgreSQL keyword search, optional pgvector semantic and hybrid search, member/device filters and citations. `--open-first` opens the first hit on its branch. [Search guide](search-and-embeddings.md) |
+| Team access | One shared key, per-server saved credentials, source member and device labels. [Team setup](cli.md#set-up-a-teammate) |
+| Distribution | Native client archives, checksums and sync-time updates for the binary, skill and managed harness instructions. [Release procedure](development.md#release-the-client) |
+| Operations | Forward migrations, readiness checks, request IDs and optional aggregate metrics. [Operations](operations.md) |
 
-[OpenAPI](openapi.yaml) marks **15 baseline operations** with `x-first-build` and **24 implemented operations**, including artifact reads, search, anchored context, source attribution and embedding profiles, with `x-implemented`. `/v1/info` advertises actual operation capabilities.
+**Release availability.** The [v0.3.0 release](https://github.com/mitchwolfe1/sessiondb/releases/tag/v0.3.0) includes the Linux x86-64 client. The v0.4.0 client in this checkout adds directory exclusions and private sessions. The updated server supports active-thread exclusion, ranking by message origin and readable previews of long answers. [Local privacy](sync.md#local-privacy) · [Prior-work search](search-and-embeddings.md#searching-prior-work)
 
 ## Planned
 
-The [on-demand history workflow](decisions/0022-on-demand-history.md) supports agent-led research with keyword, semantic and hybrid search and branch-aware reads. Dedicated cross-session research tools, timelines, task briefings and reviewed memories remain planned.
-
-Project administration/matching, metadata mutation, change feeds, normalized/STS exports and published server images remain delivery milestones. Their retained target-v1 contracts are explicitly marked unimplemented. Removed import/job/index-job APIs are not future compatibility routes.
-
-An unavailable planned route returns `501 not_implemented`; unsupported parameters return input errors. CLI help lists available commands. Source pause, project archive, transcript MIME, upload TTLs, and generic workers are not part of the current design.
+Project administration and matching, session metadata edits and deletion, change feeds, normalized JSONL/STS exports and published server images are pending. Timelines, on-demand briefings and reviewed memories are later retrieval milestones. [Roadmap](roadmap.md)
 
 ## Compatibility and validation
 
-Migration 0004 was verified on fresh catalogs and on an isolated upgrade containing previously accepted Codex, Claude and Pi sessions. The CLI opened the original source anchors after backfill. The [browser pilot](../dev/evals/browser/README.md#native-sessiondb-pilot) exercises the installed history skill and native CLI, and records the earlier tool-interface trials and frozen-query replay.
-
-The Docker suite covers source attribution on an upgraded catalog, equal-key access, scoped coverage in all three search modes, copies, retries, corrections and rewrites. In three fresh Codex trials on a synthetic archive (three people, four installations, seven sessions), the agent cited two of the named member’s original decisions, found a teammate’s queue procedure before clearing a simulated queue, and read a report via the correct workstation’s browser connector. Each trial used the native CLI and hybrid search.
-
-Only supported, valid native files are accepted. Any unsupported or malformed supplied record rejects the whole file with HTTP 400 before storage/catalog mutation. Native compatibility is bounded by the [fixture families](../fixtures/README.md), not a guarantee of exact model requests or harness resume.
-
-[Validation](validation/first-build.md) distinguishes observed checks for each revision from historical results. Native compatibility remains bounded; run the [development checks](development.md#checks) before claiming a new format or deployed upgrade works.
+Synthetic native fixtures cover the supported record families. Docker tests exercise fresh and upgraded catalogs, scoped search in all three modes, copies, retries, rewrites and recovery. Three separate Codex trials on a synthetic team archive verified named-member, shared-procedure and workstation-specific lookups. [Fixtures](../fixtures/README.md) · [Validation record](validation/first-build.md) · [Browser eval](../dev/evals/browser/README.md#native-sessiondb-pilot)

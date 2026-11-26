@@ -1,139 +1,117 @@
-# CLI and client SDK
+# CLI and Rust SDK
 
-The `sessiondb` executable syncs, lists, reads, searches, and exports sessions. `sessiondb-server` runs the service. The CLI uses the same client SDK available to applications.
-
-The first implementation follows [the frozen build slice](first-build.md); later command groups use the same target-v1 contract.
-
-Status: target-v1 interface, with the initial command subset implemented. See [implementation status](implementation.md) and `sessiondb --help` for available commands; [development](development.md) provides a runnable setup.
-
-## First use
-
-```sh
-sessiondb connect https://sessions.example.com
-sessiondb sources add --detect
-sessiondb sync --watch
-```
-
-`connect SERVER_URL` prompts for the API key on first use, checks it against `/v1/info`, and saves the server URL and verified key. Subsequent commands and the watcher use that connection. Use `sessiondb status` to check access. `sources add --detect` registers native store roots. Use `--harness` and `--root` to select one explicitly. See [automatic sync](sync.md).
-
-`sessiondb sync install` installs and starts a login service using systemd on Linux or launchd on macOS. It pins the server URL, absolute executable, config and state paths, and request timeout. It picks up source and sync settings from that config on each pass. Installing again refreshes and restarts the service. See [background sync](sync.md#background-service) for credentials, logs and lifecycle.
+Use `sessiondb` to search, sync, read and export coding-agent sessions. `sessiondb --help` lists commands in your installed version.
 
 ## Set up a teammate
 
-Download the archive for your OS and CPU and the accompanying `SHA256SUMS` from [GitHub Releases](https://github.com/mitchwolfe1/sessiondb/releases). This example verifies and installs a Linux x86-64 release from a fresh download directory.
+Ask your teammate for the server URL and instance API key. Choose a member handle such as `ada` and use it on all your devices.
+
+### Install
+
+The v0.3.0 release provides a Linux x86-64 archive. Download it and `SHA256SUMS` into a fresh directory. Substitute the matching filename for another release, or build from source if your platform has no archive. The harness installer requires Python 3. [GitHub Releases](https://github.com/mitchwolfe1/sessiondb/releases)
 
 ```sh
-archive=sessiondb-v0.4.0-x86_64-unknown-linux-gnu.tar.gz
-awk -v file="$archive" '$2 == file' SHA256SUMS | shasum -a 256 -c - && tar -xzf "$archive"
-cd "${archive%.tar.gz}"
-mkdir -p "$HOME/.local/bin"
-install -m 755 sessiondb "$HOME/.local/bin/sessiondb"
 export PATH="$HOME/.local/bin:$PATH"
-sessiondb --version
+(
+  set -e
+  archive=sessiondb-v0.3.0-x86_64-unknown-linux-gnu.tar.gz
+  awk -v file="$archive" '$2 == file' SHA256SUMS | shasum -a 256 -c -
+  tar -xzf "$archive"
+  cd "${archive%.tar.gz}"
+  mkdir -p "$HOME/.local/bin"
+  install -m 755 sessiondb "$HOME/.local/bin/sessiondb"
+  ./scripts/install-harnesses
+)
 ```
 
-Use the actual archive filename for your release. For a source installation, run `cargo install --locked --path crates/cli` from the checkout. Run the following commands from the unpacked archive or checkout. Each teammate connects with the same instance API key and a distinct member handle. Use the same handle on that person's other computers. Handles accept 1–64 ASCII letters, digits, hyphens and underscores, starting with a letter or digit.
+Keep `~/.local/bin` on your shell's `PATH`. To build from a source checkout, run `cargo install --locked --path crates/cli`, put Cargo's bin directory on `PATH`, then run `./scripts/install-harnesses`. [Build prerequisites](development.md#build)
+
+### Connect and search
+
+Replace the URL and handle below. `connect` prompts for the key, verifies it and saves it for that server. Start a fresh Codex, Claude Code or Pi session to pick up the installed skill.
 
 ```sh
-./scripts/install-harnesses
 sessiondb connect https://sessions.example.com --member ada
-# Optional with v0.4.0 or later, before the first upload
-# sessiondb sync exclude ~/personal ~/work/confidential
-sessiondb sources add --detect
-sessiondb sync install
-sessiondb config show --json
+sessiondb search --open-first -- "webhook retry"
 ```
 
-Before enabling sync, teammates can run `sessiondb sync exclude ~/personal ~/work/confidential`. A one-off private session starts with `sessiondb private -- codex`, `sessiondb private -- claude`, or `sessiondb private -- pi`. See [local privacy](sync.md#local-privacy).
+At this point your agents can search the team archive. Sharing your sessions is optional.
 
-The client stores the handle per server in `[members]`. Each native store has a device label, generated on first use or selected with `sources add --device-label LABEL`. During sync, the handle applies to all sources configured for that server on this client, including their earlier sessions. Check the source list before configuring a handle on a machine that also collected someone else's work. To label an offline source, use `sessiondb sources set-member SOURCE_ID ada`. To correct a label, use `sessiondb sources set-member SOURCE_ID ada --from prev-handle` and update the collecting client's configuration to match.
+### Share your sessions
 
-All key holders can read the whole collection, including native exports. The [harness installer](integrations.md#on-demand-agent-lookup) sets up the history skill and its lookup instructions for the coding agents on each teammate’s machine. For a Pi session store outside the default directory, register it with `sessiondb sources add --harness pi --root /path/to/sessions`.
+**The first sync uploads existing transcripts as well as new ones. Everyone with the key can read their originals.** On v0.3.0, select whole native stores.
 
-Sync [automatically installs newer client releases](sync.md#client-updates), including their harness setup files. To bootstrap an older installation or roll back to a pinned version, install the chosen release at the same binary path, rerun `./scripts/install-harnesses`, and run `sessiondb sync install` if this workstation uses a watcher. This restarts the watcher using the installed binary and existing configuration and checkpoints.
+With client v0.4.0 or later, run `sessiondb sync exclude ~/personal ~/work/confidential` **before** the first upload to exclude those launch directories and their descendants. For a private conversation in any directory, run `sessiondb private -- codex` (also available for `claude` and `pi`). [Local privacy](sync.md#local-privacy)
 
-## Command groups
+Register the stores you want to share. Add `--device-label work-laptop` to either command to choose a device name, or let the client generate a hostname-based label with a short unique suffix.
 
-| Group | Commands |
+| Share | Run |
 | --- | --- |
-| `sessions` | `list`, `show`, `messages`, `export`; events/update/delete are planned |
-| `search` | Keyword, semantic and hybrid excerpts with filters and pagination |
-| `messages` | `show` with optional context, `content` |
-| `sources` | `list`, `add`, `show`, `set-member`; collection starts/stops on the client |
-| `sync` | One pass, `--watch`, `install`, `start`, `stop`, `uninstall`, `status`, `logs [--follow]`, `rejected`, `retry`, `exclude [DIR...]`, `include DIR...` |
-| `private` | Launch Codex, Claude Code or Pi with a private native session store |
-| `embeddings` | `create FILE`, `list`, `show ID`, `enable ID`, `disable ID` |
-| `connect SERVER_URL` | Verify and save the server URL and API key |
-| `projects` | Planned `list`, `create`, `show`, `update`; no archive lifecycle |
-| Top level | `status`, `config show`, `version` |
+| One work store | `sessiondb sources add --harness pi --root /path/to/work/sessions` |
+| All detected stores | `sessiondb sources add --detect` |
 
-Session and search commands cover everyday use. Connection and project commands configure server URLs and classification. Release sequencing is described in the [delivery plan](roadmap.md).
+Start the watcher and check its status. The first pass starts immediately.
+
+```sh
+sessiondb sync install
+sessiondb sync status
+```
+
+The watcher runs at login on Linux and macOS and checks for client updates on each sync. [Background service](sync.md#background-service) · [Client updates](sync.md#client-updates)
 
 ## Everyday use
 
-Implemented examples:
+| Task | Command |
+| --- | --- |
+| Find a team's procedure | `sessiondb search --mode hybrid --open-first -- "RabbitMQ backlog"` |
+| Find one person's work | `sessiondb search --member ada -- "retry policy"` |
+| Find a workstation setting | `sessiondb search --local --open-first -- "browser connection"` |
+| Include a tool's output | `sessiondb search --tool-name test_runner -- "temporary AND failure"` |
+| List your sessions across devices | `sessiondb sessions list --mine` |
+| Inspect a session | `sessiondb sessions show SESSION_ID` |
+| Read messages in order | `sessiondb sessions messages SESSION_ID --json` |
+| Export original files | `sessiondb sessions export SESSION_ID --format native --output session.zip` |
 
-```sh
-sessiondb sessions list --harness codex --limit 20
-sessiondb sessions list --unassigned
-sessiondb search --mode hybrid -- "production RabbitMQ dead-letter queue"
-sessiondb search --mode hybrid --member mark -- "RabbitMQ backlog"
-sessiondb search --mode hybrid --local --open-first -- "connect to my running browser"
-sessiondb sessions list --mine
-sessiondb search "payment retries" --harness claude
-sessiondb search "temporary AND failure" --tool-name test_runner --json
-sessiondb messages show MESSAGE_ID
-sessiondb messages show MESSAGE_ID -C 2
-sessiondb messages show MESSAGE_ID -B 3 -A 5 --leaf BRANCH_MESSAGE_ID
-sessiondb sessions show SESSION_ID
-sessiondb sessions messages SESSION_ID --leaf MESSAGE_ID --json
-sessiondb sessions export SESSION_ID --format native --output session.zip
-sessiondb sync status --json
-```
+Search and session lists accept `--member HANDLE`, `--device LABEL`, `--mine` (your member across devices) and `--local` (your member and device). `sessiondb config show --json` shows the active labels.
 
-Search and session lists default to the whole collection. `--member HANDLE` filters by collecting member, `--device LABEL` by exact device, `--mine` by the member configured for the selected server, and `--local` by that member and this device together. If a required local setting is missing, the command reports it. `config show --json` includes the current member and device label.
+Search returns three excerpts by default. Hybrid mode requires an enabled embedding profile. Each hit includes a message URL and a `show_command` for its branch. `--open-first` displays the first original with up to two messages on each side. In JSON, `first_context` appears only when requested and a hit exists. Use `--limit` and `--cursor` for more results. [Search modes and filters](search-and-embeddings.md)
 
-Search returns three excerpts by default. Use `--limit` and `--cursor` to read more. Use `--include-tools` to include tool input and output. Use `--mode hybrid` with an enabled profile to combine term and vector evidence. Title, tag and project updates and session deletion are planned. See `sessiondb --help` and [implementation status](implementation.md).
+`sessiondb messages show MESSAGE_ID` reads one message. Add `-C N` for both sides, `-B N` for earlier messages or `-A N` for later ones (0–50 each). A direction overrides `-C` on that side. Used alone, it sets the opposite side to zero. At a fork, select a returned child with `--leaf ID`. Passing only `--leaf` opens two messages on each side. `>` marks the anchor. Use `sessiondb messages content MESSAGE_ID` for full content.
 
-In Codex, Pi and Claude Code shells, the CLI reads `CODEX_THREAD_ID`, `PI_SESSION_ID` or `CLAUDE_CODE_SESSION_ID`. When exactly one identifies the caller, search skips that native conversation. Use `--include-current` to include it. Relevance places harness-injected text after ordinary work. For an instruction audit in the current conversation, `sessiondb search --include-current --origin harness -- "workspace instructions"` also allows messages recorded in the user role.
+The current source build gives long answers a readable opening in context. An updated client identifies its active thread for servers advertising `searchThreadContext`. The server omits that thread and ranks harness-injected instructions below ordinary work. Use `--include-current` or `--origin harness` for an audit. [Searching prior work](search-and-embeddings.md#searching-prior-work)
 
-Every search hit includes a `show_command` that opens the matching message with `-C 2` on the same connection. The command includes `--leaf` when a descendant identifies the continuation. Add `--open-first` to fetch that original for the first hit on the returned page in the same CLI invocation. The CLI displays the exchange under its hit and keeps the other results available. A long answer shows its opening paragraph on the first read. If it was shortened, the output includes the full-content link and command. In JSON output, `first_context` contains the same `anchor_id`, messages and branch choices as the corresponding `messages show`. The field is omitted for an empty page or a search without the flag. A failed original read returns an error.
+## Sources and member labels
 
-`messages show ID` returns the single message. `-C N` (`--context N`) adds up to N messages on each side. `-B N` (`--before N`) and `-A N` (`--after N`) set the two sides independently. A single directional flag defaults the other side to zero. When combined with `-C`, a directional flag overrides its side. Each count accepts 0–50. Passing `--leaf` alone opens two messages of context on each side.
+Handles accept 1–64 ASCII letters, digits, hyphens and underscores, starting with a letter or digit. The client stores your handle per server and applies it to every configured store there, including earlier sessions. On a shared workstation, inspect this client’s roots with `sessiondb config show --json`. `sessiondb sources list` shows the server’s registrations.
 
-In context output, `>` marks the selected message. With `--json`, a context request returns `anchor_id`, ordered `data`, and `branch_choices`. Use `messages content ID` for full content.
-
-Planned metadata updates replace supplied label/tag sets while preserving omitted fields. Ordinary append sync preserves existing catalog metadata.
-
-## Familiar behavior
-
-Human output is a stable, readable table or transcript. `--json` writes structured API-shaped JSON to stdout. Export writes bytes to `--output` or stdout with `--output -`; diagnostics and progress stay on stderr. Disable color when redirected and honor `NO_COLOR`. Do not interleave progress with machine-readable output.
-
-Commands can be piped into tools such as `head`. An otherwise successful command exits quietly with code `0` when the reader closes stdout early.
-
-Support `--help`, `--version`, `--server`, `--config`, `--timeout`, and quiet/verbose modes consistently. Server-side filters behave the same through the CLI and SDK.
-
-Exit codes distinguish success (`0`), operational failure (`1`), usage (`2`), authentication (`3`), and missing resources (`4`). A sync pass with rejected native files reports their paths and reasons and finishes other uploads. In `sync --json`, affected source reports include a `rejections` object mapping source-relative paths to reasons. One-shot sync exits `1` after reporting these rejections. Interrupted watch exits with the signal-derived status.
-
-A server `internal_error` on a file upload appears in the source report under `retryable_errors`. The snapshot remains pending while the client processes other files. A one-shot pass with retryable errors also exits `1`.
+To label an offline source, run `sessiondb sources set-member SOURCE_ID ada`. To correct a label, run `sessiondb sources set-member SOURCE_ID ada --from previous-handle` and update the collecting client's handle too.
 
 ## Configuration
 
-Use TOML configuration in the platform configuration directory (`$XDG_CONFIG_HOME/sessiondb/config.toml` on Linux). Resolve settings in order: explicit flags, environment variables, file defaults, built-in defaults. Environment variables include `SESSIONDB_URL`, `SESSIONDB_API_KEY`, and `SESSIONDB_CONFIG`.
+On Linux the config file is `$XDG_CONFIG_HOME/sessiondb/config.toml`, defaulting to `~/.config/sessiondb/config.toml`. Flags take precedence over environment variables, then file settings and built-in defaults. Use `--config` or `SESSIONDB_CONFIG` for another file. [Client TOML example](examples/client.toml)
 
-The client saves verified keys in the `[api_keys]` table of its TOML file, indexed by normalized HTTP or HTTPS origin. On Linux the default is `~/.config/sessiondb/config.toml`. Unix config writes are atomic and use owner-only permissions (`0600`). `config show` displays a configured key as `[redacted]`.
+- `connect URL` selects its positional URL and saves verified keys per origin in `[api_keys]`. Unix config writes are atomic and owner-only (`0600`). `config show` redacts keys.
+- `--server` or `SESSIONDB_URL` selects a server for one invocation. Each source and installed watcher keeps its own destination. [Older connection configs](decisions/0020-connect-by-url.md)
+- `SESSIONDB_API_KEY` overrides the saved key. An empty override fails authentication. `connect URL --key-stdin` reads a replacement from standard input and takes precedence over the environment. Remove the origin's `[api_keys]` entry to forget its saved key.
+- `[sync]` controls `reconcile_interval_seconds` (default 60), `upload_concurrency` and `auto_update`. Client v0.4.0 adds `exclude_dirs`. Local SQLite state tracks registrations, pending snapshots and per-file checkpoints. [Sync recovery](sync.md#disconnects-and-version-conflicts)
 
-For automation, `SESSIONDB_API_KEY` overrides the saved key. An explicitly empty environment key fails authentication. `connect --key-stdin SERVER_URL` takes the key from standard input and takes precedence over the environment. Only a successful `connect` saves the supplied key. For rotation, run `connect` again: a rejected saved key prompts for a replacement in the terminal. To forget a saved key, remove that origin’s entry from `[api_keys]`.
+## Output and exit codes
 
-Each configured source stores its destination URL. `--server URL` and `SESSIONDB_URL` select a destination for an invocation. `connect URL` uses its positional URL even with an override present. Switching the default keeps existing roots assigned to their registered servers. See the [connection upgrade notes](decisions/0020-connect-by-url.md) for older configs and watchers.
+`--json` writes API-shaped data to stdout. Diagnostics go to stderr. Use `--quiet`, `--verbose` or `--timeout` as needed. An otherwise successful command piped to `head` exits cleanly when the reader closes. Exports write to `--output FILE` or stdout with `--output -`.
 
-See the [client configuration example](examples/client.toml). It contains no credentials or unsupported future settings. Preserve existing registrations, pending files, and checkpoints across upgrades; do not reset deployed client state to apply a server fix. Recovery persists pending per-file snapshots and advances checkpoints individually after HTTP 200; `sync status --json` reports `pending_files`.
+| Code | Meaning |
+| --- | --- |
+| 0 | Success |
+| 1 | Operational failure, including a sync pass with rejected or retryable files |
+| 2 | Invalid usage |
+| 3 | Authentication failure |
+| 4 | Resource missing |
 
-The status object contains `state_path`, `sources`, `accepted_files`, nullable `last_accepted_at`, and `pending_files`. It also reports `rejected_files`, the last completed watch pass with its server URL, timestamp and error, and the native service name, definition path and state. `sync rejected --json` lists remembered paths and reasons for the selected server. `sync retry` clears those rejection hashes in this state directory so the next watch pass tests the files again. One-shot sync always retries them. Local SQLite stores registrations by server/device/harness/root, pending snapshots by source/path, and accepted per-file checkpoints. The `[sync]` settings are `reconcile_interval_seconds`, `upload_concurrency` and `auto_update`; debounce/batch settings and future matching rules are not runnable configuration.
+An interrupted watcher exits with a signal-derived status. `sync status --json` reports its service, last pass, accepted and pending file counts, rejections and state path. Use `sync rejected` to inspect remembered failures and `sync retry` to clear them.
 
 ## Rust client crate
 
-`sessiondb-client` exposes `Client::new(server: &str, api_key: String, timeout: Duration)`, resource reads, pagination, originals/artifacts, native export, and:
+Construct `sessiondb_client::Client` with the server URL, API key and timeout. `search(&SearchRequest)` returns ranked hits. `read_around(message_id, &AroundOptions)` follows a branch. `search_from` supplies the active thread for servers that support it. Public resource types live in `sessiondb-types`.
 
 ```rust,ignore
 pub async fn upload_file<R: AsyncRead + Send + Sync + 'static>(
@@ -144,10 +122,4 @@ pub async fn upload_file<R: AsyncRead + Send + Sync + 'static>(
 ) -> Result<FileUploadResult>
 ```
 
-For retrieval, use `Client::search(&SearchRequest)` and `Client::read_around(message_id, &AroundOptions)`. Both methods return typed responses with the same filters, branch choices and source IDs as the CLI.
-
-The upload method sends the metadata JSON and raw JSONL as an authenticated multipart API request. The caller provides a fresh reader when retrying; the SDK does not automatically replay a non-replayable stream. Every successful response represents one accepted file, only after every supplied native record is supported and valid. No import, upload-target, completion, or wait-job methods remain.
-
-Reuse HTTP connections and bounded transfer. Errors distinguish transport, HTTP problem details, and decoding failures. Never send the API key to an object-store host: clients only need the API URL. The CLI owns local capture/recovery and presentation; the SDK owns the network contract.
-
-Follow Rust API naming and documentation conventions. Public types live in `sessiondb-types`; server database structs are private. Additional language SDKs are derived from the same OpenAPI contract after the Rust client is proven.
+Supply a fresh reader for each retry. A successful response confirms one accepted file. The SDK reuses HTTP connections and distinguishes transport, API problem and decoding errors. [HTTP API](api.md)

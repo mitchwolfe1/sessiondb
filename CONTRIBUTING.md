@@ -1,54 +1,21 @@
 # Contributing
 
-SessionDB follows documentation-first development. The initial implementation follows the accepted specification; [implementation status](docs/implementation.md) separates working capabilities from the remaining plan.
+SessionDB develops features from documented contracts. Start with the [documentation guide](docs/README.md) and [implementation status](docs/implementation.md).
 
-## Documentation changes
+## Changes
 
-Read the [documentation guide](docs/README.md). Update the feature specification, related API and CLI examples, and acceptance criteria together. Record an architectural choice in [the decision register](docs/decisions/README.md) when it affects several components.
+Update the feature spec, CLI examples, API contract and acceptance criteria together. Mark proposals as planned and record architectural choices in a [decision record](docs/decisions/README.md). Use synthetic fixtures and examples.
 
-Lead with what SessionDB does and how to use it. Put access settings and deployment details in their reference pages; keep introductory documentation focused on sessions, sync, queries, search, and integrations.
+Sync accepts one supported, valid native file per request. Preserve originals, write-version checks, per-file checkpoints and recovery. For database changes, add a forward migration and test both a fresh catalog and an upgrade with accepted data. [Upload contract](docs/sync.md#one-file-http-contract) · [Native validation](docs/decisions/0015-strict-native-records-and-simple-reads.md) · [Deployed upgrades](docs/decisions/0018-deployed-native-compatibility.md)
 
-State whether a choice is an agreed requirement, a proposed implementation, or an unresolved question. Resolve contradictions rather than adding another competing example. Keep examples synthetic and runnable-looking examples explicitly identified as proposed while implementation is absent.
+Keep public Rust types separate from server database structs. Commit the toolchain and dependency lockfile. For public API changes, update the SDK and include a contract diff. [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/)
 
-Follow [ADR 0014](docs/decisions/0014-sessions-and-synchronous-files.md) for the sessions-first catalog and synchronous per-file API. Update shared types, multipart/OpenAPI contract, examples, config, CLI `pending_files`, and recovery together. No batch/job compatibility paths belong in the current model. Athena is deployed: preserve the initial migration and add forward migrations for schema/data repairs, as required by [ADR 0018](docs/decisions/0018-deployed-native-compatibility.md). Preserve historical checks as history, never as proof of new behavior.
+## Checks and commits
 
-Follow [ADR 0015](docs/decisions/0015-strict-native-records-and-simple-reads.md) for strict whole-file rejection before storage and simple reads without parser diagnostics or revisions. Keep raw rejection fixtures and accepted precision coverage; upload `expected_version` remains the independent write-CAS protocol. Record integrated verification only after it runs.
+Run the [development checks](docs/development.md#checks), including the Docker suite for sync or search changes. Add integration coverage for meaningful behavior. Use deterministic local embedding tests. For documentation, validate links, fenced examples, JSON/TOML, OpenAPI and whitespace.
 
-Before committing, check that relative links resolve, fenced examples are balanced, JSON/TOML examples parse where applicable, and `git diff --check` passes. An OpenAPI contract must be validated and compared against the resource inventory before a route is implemented.
+Use one [Conventional Commit](https://www.conventionalcommits.org/en/v1.0.0/) per coherent change, such as `feat(sync): collect updates to existing sessions`. Mark breaking changes with `!` or a `BREAKING CHANGE:` footer. In the pull request, identify the requirement, acceptance case and checks run.
 
-## Commit messages
+## Releases
 
-Use Conventional Commits:
-
-```text
-docs: describe session queries
-feat(sync): collect updates to existing sessions
-fix(api): require the instance key for exports
-refactor(adapters): share content block conversion
-test(sync): cover reconnect after server outage
-```
-
-Use `!` or a `BREAKING CHANGE:` footer for a breaking public contract change. The scope is optional. Commits should contain one coherent change, and their descriptions should explain the resulting behavior.
-
-## Building and testing
-
-The workspace uses Rust 2024 with a tested Rust 1.94.1 baseline. Keep `rust-toolchain.toml` and `Cargo.lock` committed. See [development](docs/development.md) for native build dependencies, local services, and integration checks.
-
-Required checks include:
-
-```sh
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-cargo doc --workspace --no-deps
-```
-
-Add integration tests for meaningful behavior: sync and recovery, provider normalization, instance-key rejection and rotation, equal access for all correct-key clients, optional project labels, and search coverage as those features ship. The Docker integration suite uses disposable PostgreSQL and S3-compatible services with synthetic transcripts. Keep embedding tests deterministic and avoid paid model calls.
-
-Follow the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/) for the public client crate. Keep network DTOs, internal database models, and native harness payloads distinct. Avoid publishing internal server types through the SDK.
-
-## Reviews and releases
-
-Implementation pull requests identify the requirement and acceptance scenario they satisfy. Keep the checked-in API contract and Rust client synchronized, and generate a contract diff for public API changes. Use Semantic Versioning for released crates and binaries; the `/v1` HTTP namespace has its own compatibility policy.
-
-A release should include documentation, migrations, binary checksums, supported-platform artifacts, and upgrade/rollback instructions. Follow the [manual client release procedure](docs/development.md#release-the-client) to package the CLI and harness setup files on native Linux or macOS machines.
+Use Semantic Versioning for released crates and binaries. The `/v1` HTTP namespace has a separate compatibility policy. Publish verified client archives and checksums with upgrade and rollback instructions. Include migrations for server changes. Project licensing is undecided. [Manual client release procedure](docs/development.md#release-the-client)

@@ -1,10 +1,6 @@
 # Reference stack validation
 
-Historical record: the original first-build storage and OIDC authentication choices were checked on 2026-11-16 using disposable local services and synthetic data. These initial experiments ran outside the application checkout during the documentation phase. The repository now also contains the [initial implementation](../implementation.md) and its integration suite.
-
-These results establish historical dependency/protocol compatibility, not validation of the new instance-key model. [ADR 0013](../decisions/0013-instance-api-key.md) supersedes all OIDC assumptions below. Keycloak, browser probes, and identity libraries are no longer runtime prerequisites. No instance-key cutover tests were run for this documentation update; integrated results must be recorded separately after execution. These experiments did not exercise application adapters or production performance.
-
-[ADR 0014](../decisions/0014-sessions-and-synchronous-files.md) also supersedes client signed uploads, promotion, and job finalization. Storage experiments below are retained as evidence of tested primitives, not the active ingestion protocol. Current clients access only the API; S3 endpoints and credentials are server-only.
+On November 16, 2026, disposable services and synthetic data exercised storage and OIDC primitives before application implementation. The tables below record those experiments. Today the server holds S3 credentials, accepts files synchronously and uses an instance-wide key. For application checks, see the [validation record](first-build.md). [Authentication decision](../decisions/0013-instance-api-key.md) · [Ingestion decision](../decisions/0014-sessions-and-synchronous-files.md)
 
 ## Historically tested components
 
@@ -20,7 +16,7 @@ These results establish historical dependency/protocol compatibility, not valida
 | Serialization | serde 1.0.229, serde_json 1.0.154 with `arbitrary_precision` and `raw_value` |
 | Identity libraries | openidconnect 4.1.0, jsonwebtoken 12.0.0 with the selected crypto backend |
 
-The temporary compatibility crate compiled the selected direct dependency set and ran the S3 probe on Rust 1.94.1. This is the initial tested minimum, not an inference from the workstation's default compiler. The current application has its own committed Cargo.lock/toolchain. The superseded OIDC library brought reqwest 0.12.28 alongside the main client's 0.13.5; this was a historical compatibility observation, not a current dependency requirement.
+The compatibility crate compiled on Rust 1.94.1 and ran the S3 probe. The historical OIDC dependency also pulled in reqwest 0.12.28.
 
 ## Historical reference images
 
@@ -48,9 +44,7 @@ The storage service used a temporary persisted data directory and only a loopbac
 | Delete followed by absent-object HEAD | Passed |
 | JSON integer beyond u64 survives selected serialization | Passed exact digit round-trip |
 
-The historical probe used explicit required-only checksum settings with SHA-256. Its presigned requests needed every returned header. These are experiment details, not instructions for current clients to construct object requests; current upload verification and S3 access happen on the server.
-
-SeaweedFS was selected as an existing single-node reference that passed the required operations. The official SDK gives the needed S3 signing controls. Other S3-compatible providers use the same checks before being listed as tested. Bucket versioning is not required for SessionDB's application file generations.
+The probe used explicit required-only SHA-256 checksum settings and sent every header returned for a signed request. SeaweedFS passed the single-node reference checks with the official AWS SDK. Other providers need the same checks for a compatibility claim. SessionDB manages file generations independently of bucket versioning.
 
 ## Superseded OIDC authentication checks
 
@@ -68,9 +62,7 @@ SeaweedFS was selected as an existing single-node reference that passed the requ
 | Refresh token exchange | Passed |
 | Verified email needed for invitation matching | Present in reference configuration |
 
-The tests found two configuration/transport details worth retaining: OAuth errors return through the callback, and Keycloak's `basic` client scope supplies the subject claim. Login used a real browser, while a Python JWT reference validator checked signatures/claims and an advanced clock exercised expiry. The selected Rust identity dependencies compiled in that experiment; the implementation later exercised them as recorded in [historical first-build validation](first-build.md). They have since been removed by the instance-key cutover.
-
-The local issuer used development HTTP on localhost. Public deployments use HTTPS; this validation did not exercise a production TLS termination configuration. See [authentication](../authentication.md) for the replacement instance-key contract, not this historical OIDC setup.
+A real browser completed login. OAuth errors returned via the callback and Keycloak’s `basic` client scope supplied the subject claim. Python checked JWT signatures and claims with an advanced expiry clock. The Rust libraries compiled in this experiment and were exercised in the later application tests. The issuer used localhost HTTP. [Historical application checks](first-build.md) · [Current authentication](../authentication.md)
 
 ## Sources
 
@@ -80,4 +72,4 @@ The local issuer used development HTTP on localhost. Public deployments use HTTP
 - [Keycloak loopback redirect implementation](https://github.com/keycloak/keycloak/blob/26.8.2/services/src/main/java/org/keycloak/protocol/oidc/utils/RedirectUtils.java).
 - [openidconnect](https://docs.rs/openidconnect/4.1.0/openidconnect/) and [jsonwebtoken](https://docs.rs/jsonwebtoken/12.0.0/jsonwebtoken/).
 
-Native fixture shapes and expected normalization are documented separately in [the fixture pack](../../fixtures/README.md). Historical adapter conformance is recorded in [first-build validation](first-build.md); this reference-stack experiment itself did not test an adapter.
+For adapter conformance, see the [fixture pack](../../fixtures/README.md) and [application validation](first-build.md).

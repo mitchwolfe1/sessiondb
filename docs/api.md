@@ -1,130 +1,105 @@
-# HTTP API contract
+# HTTP API
 
-The SessionDB API provides sessions, messages, original files, artifacts, and keyword search for the CLI, SDK, and applications.
-
-Status: target-v1 resource and behavior contract. The [OpenAPI draft](openapi.yaml) defines wire schemas and operations; `x-implemented` identifies the current server subset. The instance-key revision is `0.3.0-draft`, with [typed content](normalized-content.md) and the [first-build subset](first-build.md). See [implementation status](implementation.md) before using later target-v1 routes.
+Send `Authorization: Bearer <key>` on every `/v1` request, including `/v1/info`. All key holders share the collection. Use HTTPS over untrusted networks. Health, readiness and the static contract are public. [Authentication](authentication.md) · [OpenAPI schemas](openapi.yaml)
 
 ## Conventions
 
-- Base namespace `/v1`; JSON requests and responses use `snake_case` fields.
-- Resource IDs are opaque UUIDs. Native harness IDs and source paths remain separate string attributes. CLI slugs resolve through list/detail APIs.
-- One required instance-wide API key in `Authorization: Bearer <key>`. Every `/v1` API, including `/v1/info`, is protected. Health, readiness, and static `/openapi.yaml` are public.
-- Server origins may use HTTP or HTTPS. HTTP relies on operator-provided network protection; use HTTPS across untrusted networks. The API key is required with either scheme.
-- Timestamps are RFC 3339 with UTC output. `after` is inclusive and `before` is exclusive; message search uses the matching message's timestamp, with an explicit session-time fallback when absent.
-- List responses use `data` and nullable `next_cursor`. Default `limit=50`, maximum `200`. Cursors are opaque and bound to filters and ordering.
-- Default session order is `updated_at` descending with ID as a deterministic tie-breaker. Messages use recorded sequence with ID tie-breaking, not arbitrary timestamp sorting.
-- `POST` creates a resource or uploads a file, `GET` reads, and planned `PATCH`/`DELETE` operations change documented metadata or delete data. Unknown request fields are rejected; clients ignore unknown response fields and preserve unknown content block types.
-- Request IDs appear in responses and logs. Use HTTP statuses consistently and errors in `application/problem+json` following RFC 9457.
+- Fields use `snake_case`. Resource IDs are UUIDs. Native harness IDs and paths are separate strings.
+- Timestamps use RFC 3339 with UTC output. `after` is inclusive and `before` exclusive.
+- Lists return `data` and nullable `next_cursor`. The default limit is 50, maximum 200. Search defaults to 3, maximum 50. Continue with the same filters and ordering. Pages can reflect concurrent changes.
+- Sessions sort by `updated_at` descending and messages by recorded sequence, with ID tie-breakers.
+- Clients ignore unknown response fields and preserve unfamiliar content block types. Unknown request fields are rejected.
 
 ## Resource inventory
 
-Relative resource paths below use the prefix `/v1`. Service paths are shown in full. All correct-key clients have identical full access.
+Paths are relative to `/v1` except the service endpoints below. Planned routes return `501 not_implemented`. In OpenAPI, `x-implemented` identifies each available operation.
 
 ### Sessions and search
 
-| Method | Path | Meaning |
+| Method | Path | Use |
 | --- | --- | --- |
-| GET | `/sessions` | Filter and paginate accessible sessions. |
-| GET, PATCH, DELETE | `/sessions/{session_id}` | Read, change title/tags/project associations, or schedule deletion. |
-| GET | `/sessions/{session_id}/messages` | Read historical messages, optionally filtered by conversation leaf. |
-| GET | `/sessions/{session_id}/events` | Read recorded structural events and native event metadata. |
-| GET | `/sessions/{session_id}/export` | Stream a native bundle or normalized JSONL/STS projection. |
-| GET | `/messages/{message_id}` | Read a bounded normalized message. |
-| GET | `/messages/{message_id}/around` | Read the anchor and its neighbors on one branch. |
-| GET | `/messages/{message_id}/content` | Read full typed content, without conditional-read metadata. |
-| GET | `/artifacts/{artifact_id}` | Read authorized artifact metadata. |
-| GET | `/artifacts/{artifact_id}/content` | Download artifact bytes with the instance API key. |
-| POST | `/search` | Keyword, semantic, or hybrid message search. |
+| GET | `/sessions` | Filter and list sessions. |
+| GET, PATCH, DELETE | `/sessions/{session_id}` | Read a session. Metadata edits and deletion are planned. |
+| GET | `/sessions/{session_id}/messages` | Read messages, optionally on one branch. |
+| GET | `/sessions/{session_id}/events` | Planned structural-event listing. |
+| GET | `/sessions/{session_id}/export` | Download a native ZIP. Normalized JSONL and STS exports are planned. |
+| GET | `/messages/{message_id}` | Read a bounded message preview. |
+| GET | `/messages/{message_id}/around` | Read a message and its neighbors on one branch. |
+| GET | `/messages/{message_id}/content` | Read the full typed content. |
+| GET | `/artifacts/{artifact_id}` | Read artifact metadata. |
+| GET | `/artifacts/{artifact_id}/content` | Download artifact bytes. |
+| POST | `/search` | Rank keyword, semantic or hybrid matches. |
 
 ### Sources and file uploads
 
-| Method | Path | Meaning |
+| Method | Path | Use |
 | --- | --- | --- |
-| GET, POST | `/sources` | List/register collection sources. |
-| GET, PATCH | `/sources/{source_id}` | Inspect a source or set its collecting member. |
-| GET, POST | `/sources/{source_id}/files` | List originals or synchronously accept one multipart file upload. |
-| GET | `/sources/{source_id}/files/{file_id}/generations` | List preserved original generations. |
-| GET | `/sources/{source_id}/files/{file_id}/content` | Download current or selected original generation, with optional byte Range. |
+| GET, POST | `/sources` | List or register a native store. |
+| GET, PATCH | `/sources/{source_id}` | Read a source or set its collecting member. |
+| GET, POST | `/sources/{source_id}/files` | List originals or upload one file. |
+| GET | `/sources/{source_id}/files/{file_id}/generations` | Planned generation listing. |
+| GET | `/sources/{source_id}/files/{file_id}/content` | Download the current or specified `generation_id`. Accepts a byte range. |
 
-### Embedding profiles and planned changes
+### Embedding profiles, changes and projects
 
-| Method | Path | Meaning |
+| Method | Path | Use |
 | --- | --- | --- |
-| GET, POST | `/embedding-profiles` | Inspect profiles or configure a new immutable embedding space. |
-| GET, PATCH | `/embedding-profiles/{profile_id}` | Inspect or enable/disable a profile; model/dimensions cannot be edited in place. |
-| GET | `/changes` | Read an authorized, cursor-based change feed. |
-
-### Projects
-
-| Method | Path | Meaning |
-| --- | --- | --- |
-| GET, POST | `/projects` | List/create logical project labels in the shared collection. |
-| GET, PATCH | `/projects/{project_id}` | Planned name/repository metadata, without an archive lifecycle. |
+| GET, POST | `/embedding-profiles` | List or create profiles. |
+| GET, PATCH | `/embedding-profiles/{profile_id}` | Inspect, enable or disable a profile. |
+| GET | `/changes` | Planned change feed. |
+| GET, POST | `/projects` | Planned project listing and creation. |
+| GET, PATCH | `/projects/{project_id}` | Planned project reads and edits. |
 
 ### Service endpoints
 
-| Method | Path | Meaning |
+| Method | Path | Use |
 | --- | --- | --- |
-| GET | `/healthz` | Process liveness; no resource content. |
-| GET | `/readyz` | Core dependencies and migration readiness. |
-| GET | `/v1/info` | Protected API version, capabilities, and upload limits. |
+| GET | `/healthz` | Process liveness. |
+| GET | `/readyz` | Catalog and object-store readiness. |
+| GET | `/v1/info` | Protected API version, capabilities and limits. |
 
 ## Session and message queries
 
-Session lists support `member`, `device_label`, `project_id`, `unassigned`, `harness`, `tag`, `after`, `before`, `sort`, `cursor`, and `limit`. `project_id` matches optional associations; `unassigned=true` selects an empty association set and cannot be combined with a project filter. All filters narrow the shared collection without changing access.
+Filter sessions by `member`, exact `device_label`, `harness`, `tag`, `project_id`, `unassigned` and update time. Choose either `project_id` or `unassigned=true`. Session detail includes the collecting source, member (nullable), device, native ID, recorded cwd, title, tags, project IDs, activity times, relationships and message count.
 
-Session detail includes the original collecting source ID, its member handle (null until attributed), device label, title, tags, `project_ids`, recorded cwd, harness/native IDs, activity times, relationships, and counts. An empty project array is valid. Bodies remain separate. Starting cwd need not lie inside a project directory.
-
-Message/event lists default to all historical records. `leaf_id` chooses conversation ancestry where supported; unresolved structural links remain explicit rather than inventing exact model context. Cursors bind filters and ordering but do not guarantee a snapshot while data changes.
-
-Content follows the [typed block union](normalized-content.md). Bound previews at 64 KiB of UTF-8; oversized structured blocks become `content_reference` rather than broken JSON. `truncated` makes omissions explicit. Full-content responses exclude preview references. Expansion reads current content without a snapshot guarantee. Artifact bytes remain separate. Content URLs are generated for the current public server address.
+Message lists include all recorded branches. Pass `leaf_id` to follow one leaf’s ancestry. Previews have a 64 KiB encoded content budget. When `truncated` is true, follow `content_url` for the current complete message. Download artifact bytes separately. [Content blocks](normalized-content.md)
 
 ## Source attribution
 
-`POST /sources` accepts an optional `member`. Handles are case-insensitive and returned in lowercase. `PATCH /sources/{source_id}` accepts `{"member":"ada"}` for an unattributed source. To correct a label, supply the previous handle in `expected_member`. A repeat of the desired value succeeds. A conflicting update returns HTTP 409 `source_member_conflict`. Each key holder can update these labels and read the full archive.
+Register a source with an optional `member`. Handles are case-insensitive and returned in lowercase. To claim an unattributed source, send `{"member":"ada"}` to `PATCH /sources/{source_id}`. To correct it, also send the old handle in `expected_member`. Repeating the desired value succeeds. A conflict returns `409 source_member_conflict`.
 
 ## Project assignment
 
-Planned `PATCH /sessions/{id}` replaces `project_ids`; omission preserves the set and `[]` clears it. All key holders share mutations once implemented. Sync preserves catalog edits.
-
-Sources identify native stores, not projects. `FileUpload.project_ids` optionally supplies initial labels. Unavailable labels reject the request before storage. Project administration/matching remains planned; projects have no archive lifecycle.
+`FileUpload.project_ids` may supply existing labels for a newly collected session. An unknown label rejects the upload. Planned session edits replace the entire `project_ids` array. Omission preserves the set and `[]` clears it. [Project associations](project-associations.md)
 
 ## Synchronous file upload
 
-`POST /sources/{source_id}/files` accepts exactly two ordered multipart parts: `metadata` is JSON [FileUpload](examples/file-upload.json), and `file` is raw native JSONL. Metadata contains path, exact byte length, SHA-256, required `expected_version` (explicit null for a new path), and optional project IDs. No transcript MIME or import identifier is supplied.
+Post two ordered multipart parts to `/sources/{source_id}/files`. The JSON `metadata` gives the path, length, SHA-256, expected version and optional project IDs. The `file` part carries raw native JSONL. Include `"expected_version": null` for a new path. [Request example](examples/file-upload.json)
 
-HTTP **200** returns [FileUploadResult](examples/file-upload-result.json) only after verification, immutable original/artifact storage, normalization, and one-file catalog commit. It includes the accepted `file`, related `session_ids`, and `unchanged`. Every supplied record must be supported and valid. Unsupported or malformed records, invalid JSON function arguments, and invalid inline artifacts reject the entire file with HTTP 400 `unsupported_native_record` before any storage or catalog mutation.
-
-Identical current size/digest returns `unchanged: true`, including retry with the previous version token after a lost response. Nonidentical stale versions return `409 version_conflict`. Missing/extra/malformed parts or actual length/hash mismatches leave previously accepted state unchanged. Clients persist snapshots and checkpoint each successful receipt; there is no atomic multi-file guarantee.
-
-There are no import/job/index-job endpoints, signed upload targets, completion polling, leases, or persisted server upload states. See [sync](sync.md) for append generations, recovery, and orphan cleanup.
+HTTP 200 follows validation, immutable storage and the catalog commit for that file. The receipt contains `file`, related `session_ids` and `unchanged`. Matching current length and digest return `unchanged: true`, including a retry after a lost receipt. Changed bytes with a stale version return `409 version_conflict`. Invalid bytes, malformed parts or unsupported native records leave prior accepted data intact. [Receipt example](examples/file-upload-result.json) · [Sync recovery](sync.md#disconnects-and-version-conflicts)
 
 ## Search
 
-Post `query` to `/v1/search`. A caller can supply the paired URL parameters `current_harness` and `current_native_session_id`, plus optional `current_member` and `current_device_label`, to exclude its active thread. The Rust SDK offers `search_from` for this request. A server advertising `searchThreadContext` honors the caller context. Older servers accept the original search and ignore these URL parameters. The optional JSON filter `origins` selects recorded origins. Ordinary relevance searches place harness-injected hits last. Start a fresh page sequence when upgrading across this ranking change.
+Post `query` to `/v1/search`. Default `keyword` mode ranks by distinct matching terms and cover density. It also supports web-search expressions and `sort=newest`. Semantic and hybrid modes use an enabled embedding profile and relevance ordering. [Ranking and coverage](search-and-embeddings.md) · [Request example](examples/search-request.json)
 
-The default mode is `keyword`. Plain keywords rank partial matches by the number of distinct query terms and then cover density. `AND`, `OR`, quoted phrases and excluded words select PostgreSQL web-search syntax. Each alternative must require a positive searchable term. Relevance is the default ordering. `sort=newest` orders by the matching message time, falling back to session activity. Semantic and hybrid search require an enabled embedding profile and relevance ordering. Coverage counts the eligible exchange segments and those with usable vectors.
+Filters include `member`, `device_label`, `project_ids`, `unassigned`, `harnesses`, `roles`, `origins`, `tags`, `include_tools`, `tool_name`, `after` and `before`. A match needs any selected project, harness, role or origin within its respective list and all selected tags. A tool name or tool role includes tool entries. Time filters use the message timestamp, falling back to session activity.
 
-Search accepts `filters.project_ids`, `unassigned`, `harnesses`, `roles`, `tags`, `include_tools`, `tool_name`, `after` and `before`. Within a project, harness or role list, any selected value qualifies. All selected tags must be present. A tool name or tool role enables matching tool content. The search scope applies to coverage, matching text and excerpt selection.
+Servers advertising `searchThreadContext` accept the paired URL parameters `current_harness` and `current_native_session_id`. Optional `current_member` and `current_device_label` narrow active-thread exclusion to matching source bindings. The Rust SDK exposes this as `search_from`. Older servers ignore these URL parameters. Start pagination again after upgrading across the ranking change.
 
-Each hit identifies the matching original message and block, its session, speaker, timestamp when available, and a branch endpoint (`leaf_id`). Its `show_command` opens the source using `sessiondb messages show` with two messages of context on each side. The command selects the returned branch when its endpoint differs from the anchor. The default page size is 3 and the maximum is 50. Follow `next_cursor` with the same query, filters and ordering. Additional pages can return more hits from any session. See [keyword search](search-and-embeddings.md#keyword-search).
-
-`GET /messages/{message_id}/around` returns `anchor_id`, `data` in conversation order and `branch_choices`. The `before` and `after` parameters count messages on each side, default to 2 and accept 0–50. The read follows parent links and unique children. At an unresolved fork it stops and returns immediate child IDs. An optional `leaf_id` selects the path to that descendant and traversal can continue beyond it along unique children. A missing anchor returns 404. A leaf outside the anchor's descendants returns 400. Each message has a 2 KiB encoded content budget. Long user and assistant messages show the opening of their visible text, with `truncated` and `content_url` for full expansion. Structured tool blocks still use references when they exceed the budget.
+Each hit identifies the original message, block, branch endpoint, collecting source and URL. `GET /messages/{message_id}/around` returns `anchor_id`, ordered `data` and `branch_choices`. Its `before` and `after` counts each default to 2 and accept 0–50. At a fork, pass a descendant `leaf_id` to select the continuation. An unrelated leaf returns 400 and a missing anchor returns 404. Each message has a 2 KiB encoded content budget. Long answers show their opening text and a full-content link. [Response example](examples/search-response.json)
 
 ## Exports and objects
 
-`format=native` returns an `application/zip` bundle containing the session's native files and a manifest of related/missing files. It does not promise native harness resume. `format=jsonl` returns a SessionDB projection; `format=sts` returns a Hugging Face-compatible projection. Normalized exports accept `leaf_id`; native export always preserves original recorded files and ignores no branches silently. See [integration formats](integrations.md).
-
-Native downloads proxy authorized bytes through the API; clients need no object-store endpoint. Only accepted valid originals are stored and accessible through source files. Range offsets address uncompressed original bytes. Reject `leaf_id` with native export rather than implying branch-filtered original files.
+`format=native` returns an `application/zip` bundle of original files, artifacts and a manifest identifying related or missing files. Native export includes the recorded branches and rejects `leaf_id`. Range offsets for original downloads address uncompressed bytes. Downloads go through the authenticated API. [Export formats](integrations.md#original-and-normalized-formats)
 
 ## Errors and compatibility
 
-Use `400` for invalid input, `401` for missing/invalid authentication, `404` for absent data, `409` for state conflicts or unavailable configured capabilities, `413` for upload limits, `429` for throttling, and `503` for a temporarily unavailable required dependency. Embedding failures may leave keyword operations healthy.
+Errors use `application/problem+json` with `type`, `title`, `status`, `detail`, stable `code`, `request_id` and optional `instance`. Native parser errors report bounded reasons and record positions. [Problem example](examples/problem.json)
 
-Problem details include `type`, `title`, `status`, `detail`, optional `instance`, stable `code`, and `request_id`. Native rejection uses HTTP 400 `unsupported_native_record` with bounded safe reasons and record positions, never raw source excerpts. Never include transcripts or credentials in errors.
+| HTTP | Meaning |
+| --- | --- |
+| 400 / 401 / 404 | Invalid input (including `unsupported_native_record`), invalid credentials, or missing resource. |
+| 409 / 413 / 416 | State conflict, upload too large, or unsatisfiable byte range. |
+| 429 / 501 / 503 | Throttling, planned operation, or temporarily unavailable dependency. |
 
-Within `/v1`, additive optional response fields and new enum/content variants are allowed. Removing fields, changing meanings/default ordering, or altering access semantics requires an explicit compatibility decision. Clients must tolerate unknown response variants rather than making every new harness event a client-breaking release.
-
-## Machine readable contract review
-
-The [OpenAPI 3.1 contract](openapi.yaml) covers this inventory, schemas, authentication, errors, and pagination. Fifteen baseline operations plus two artifact reads are implemented; other retained operations are explicitly planned. Validate it and compare it against CLI/SDK behavior as part of integrated verification. Syntax validation alone is not product approval.
+Within `/v1`, optional response fields and new content variants are additive. Changes to field meanings, default ordering or access semantics require an explicit compatibility decision.

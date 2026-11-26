@@ -1,29 +1,15 @@
 # Access control
 
-A SessionDB instance has one shared collection and one API key. Every correct-key client has identical full access to every resource and implemented operation. There are no accounts, organizations, owners, memberships, teams, per-session visibility, grants, or scoped credentials.
+Each SessionDB instance has one shared collection. Anyone with its API key can search every session, download originals and artifacts, upload files and change source labels. Member handles, devices and projects describe the work. They confer no permissions. Use a separate instance, database and object namespace when two collections need independent access. [Instance-key decision](decisions/0013-instance-api-key.md)
 
-Status: accepted in [ADR 0013](decisions/0013-instance-api-key.md), superseding all earlier identity-based access proposals. [Authentication](authentication.md) defines key provisioning, request verification, and rotation.
+## What gets shared
 
-## Collection boundary
+Each workstation chooses its native stores. Starting sync backfills their history. Client v0.4.0 also supports exclusions by launch directory and private harness sessions. Once uploaded, a session stays accessible even if its local file disappears. [Team setup](cli.md#set-up-a-teammate) · [Local privacy](sync.md#local-privacy)
 
-Require bearer authentication on all `/v1` APIs, including info, file uploads, originals, messages, artifacts, native exports, and planned search/changes. Only liveness, readiness, and static OpenAPI are public. Planned resources inherit the same boundary.
+## Server access
 
-A collecting member is a self-reported source label. Every key holder can read and correct it. A project is optional classification metadata, not a container or security boundary. Source IDs, device labels, harness names, and native paths describe provenance, not the caller's identity. All key holders can inspect unparsed originals and linked parent/dependency data. Missing dependencies remain explicit; there is no per-reader export omission policy.
-
-## Safe collection and deployment
-
-The operator or client explicitly selects native stores to collect. Workstation [sync exclusions](sync.md#local-privacy) control which originals leave the device. Supporting-file allowlists avoid collecting unrelated credentials/configuration beside transcripts. Ingestion treats text as data and never executes recorded commands or follows arbitrary remote content URLs.
-
-Use separate instances, databases, and object namespaces when independent collections must remain isolated. A read-only application cannot be safely given the same key with an assumption of reduced rights. Secure remote transport with HTTPS; keep storage private and protect metrics separately at the operator's network boundary.
+Every `/v1` route requires the key, including `/v1/info`, exports and original file reads. Health, readiness and the static OpenAPI contract are public. Protect remote traffic with HTTPS or a private encrypted network. Restrict the metrics listener and storage endpoints separately. [Authentication](authentication.md) · [Operations](operations.md)
 
 ## Revocation
 
-Rotate the instance key to revoke subsequent API requests for every old-key client, then distribute the replacement securely. There is no per-client revocation. Downloads proxy through the API; no signed-download lifetime is configured.
-
-## Acceptance scenarios
-
-- Two independent correct-key clients see the same sessions, source files, artifacts, exports, and query results.
-- Project assignment, clearing labels, and native append do not alter access.
-- Missing/invalid keys fail on every data path and on `/v1/info`.
-- Health, readiness, and the static contract reveal no session content without a key.
-- Rotating the key rejects the old value on subsequent API requests.
+Replacing the instance key revokes future access for all clients using the old key. Distribute the new key to the people who should retain access. [Rotation procedure](authentication.md#provisioning-and-rotation)

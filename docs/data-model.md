@@ -1,61 +1,43 @@
 # Data model
 
-SessionDB stores conversations and their original native files. A **session** contains **messages**, structural **events**, and **artifacts**. Optional **projects** label sessions. A **source** records which client harness store supplied a file; **file generations** preserve native rewrites. **Objects** describe immutable S3 bytes used by originals and artifacts.
-
-Status: accepted and implemented, originating in the immutable [initial migration](../crates/server/migrations/0001_catalog.sql). Athena is deployed; subsequent changes use forward migrations. [ADR 0014](decisions/0014-sessions-and-synchronous-files.md) records the sessions-first design and synchronous file contract.
+A session contains messages, structural events and artifacts. A source identifies the native store that supplied its files. File generations preserve earlier versions after rewrites, and projects group related sessions.
 
 ## Catalog tables
 
-| Table | Purpose |
+| Table | Stores |
 | --- | --- |
-| `sessions` | Conversation identity, source/native key, title, tags, recorded cwd, times, count, and native relations. |
-| `messages` | Ordered conversation records: canonical/native role, origin, ancestry, full typed content, provider metadata, and source references. |
-| `session_events` | Compaction, context edits, model changes, and other structural native events. |
-| `artifacts` | Session-linked image/file/audio/video metadata and an object reference; binary media types belong here. |
-| `projects` | Optional labels with unique slug and name, not an access or archive lifecycle. Repository URLs remain a planned API extension. |
-| `session_projects` | Unique session/project pairs; the only persisted project association set. |
-| `sources` | Harness, device label, optional member, native store root, and last sync time; unique by harness/device/root. |
+| `sessions` | Native identity, collecting source, title, tags, cwd, times, message count and relations. |
+| `messages` | Sequence, native and canonical roles, origin, parent ID, typed content, provider metadata and source references. |
+| `session_events` | Compaction, context edits, model changes and other native events. |
+| `artifacts` | Session-linked media metadata and an object reference. |
+| `projects` | Project labels with unique slugs and names. Repository URL administration is planned. |
+| `session_projects` | Unique session/project pairs. |
+| `sources` | Harness, device, root, optional member and last sync time. Harness/device/root identify a store. |
 | `source_files` | Unique source-relative paths, current generation and upload version. |
-| `file_generations` | Immutable original-object references; a verified append advances the reference in the same generation, while a rewrite starts a new generation. |
-| `session_files` | Links conversations to the contributing file generations, including inherited native dependencies. |
-| `objects` | Unique S3 key, SHA-256, byte length, and creation time. |
+| `file_generations` | The immutable original object for each generation’s current snapshot. |
+| `session_files` | Links between sessions and contributing file generations. |
+| `objects` | S3 key, SHA-256, byte length and creation time. |
 
-Ordinary metadata uses explicit columns, foreign keys, and uniqueness constraints. JSON is reserved for variable typed content, native relations, usage, source references, and event payloads. There are no duplicate session/message/event `document` blobs. Message previews and content URLs are generated at read time from the one full `messages.content` value. Object hashes and lengths are stored once in `objects`, not repeated in original/artifact rows.
+These eleven tables originate in the [initial migration](../crates/server/migrations/0001_catalog.sql). Forward migrations add derived search tables and source attribution. [Upgrade guide](operations.md#migrations-and-upgrades)
 
-Opaque message content, provider usage, and native event data use PostgreSQL `json`, not `jsonb`: valid native strings can contain escaped NUL characters that JSONB cannot represent. Migration `0003_native_json_payloads.sql` converts existing payloads without scrubbing data. Typed relation/source-reference metadata remains JSONB; native payloads are decoded in the application rather than cast back to JSONB.
-
-Forward migration 0004 adds two derived tables. `search_passages` holds the searchable text and original block location. `search_exchanges` groups passage IDs on one branch and stores the GIN-indexed full-text vector. File acceptance updates both alongside the canonical messages. See [keyword search](search-and-embeddings.md#keyword-search).
-
-Migration 0005 rebuilds oversized keyword passages with integer word-group boundaries. Migration 0006 adds embedding profiles and content digests for exchange segments and their eligible member passages. In a pgvector-enabled catalog, the optional embedding cache stores one vector per profile and digest. A pending input has a retry time and an expiring claim. A ready input has a vector.
-
-Migration 0007 adds a nullable member handle to each source. Sessions and hits look up current attribution through the original collecting source. Assigning a handle makes earlier accepted sessions searchable by member immediately.
+Native message content, provider usage and event payloads use PostgreSQL `json` to preserve strings containing escaped NUL characters. Typed relation and source-reference metadata use `jsonb`. The server builds previews and URLs from the full stored content at read time. [Native JSON decision](decisions/0019-native-json-payloads.md)
 
 ## Conversations and native history
 
-A source file can contribute to several sessions; one session can require several native files. Claude subagents can repeat their parent's native session ID, so source/native bindings matter. Proven copies remain explicit and divergent copies are not silently merged. Native roles describe recorded data, not proof of human authorship.
+A session can span multiple files, and a file can contribute to several sessions. Native IDs may repeat across harnesses, devices or Claude subagents. Source bindings distinguish those records. Byte-identical copies can share a session. Divergent copies keep distinct histories.
 
-Messages contain typed text, available reasoning, tool calls/results, JSON and artifact references. [Normalized content](normalized-content.md) defines their wire shapes. `conversation_parent_id` describes branching independently of tool/delegation relationships. The default historical view includes alternate branches; `leaf_id` selects ancestry. Compaction/context edits remain events, not invented provider requests. Exact replay and native harness resume are not promised.
+`conversation_parent_id` connects messages on a branch. The default view includes alternate branches. A `leaf_id` selects its ancestry. Compaction and rollback are events. Inherited history refers to a bounded parent rollout. [Normalized content](normalized-content.md)
 
-Complete Codex AGENTS.md/environment setup envelopes retain their content/native role but have harness origin, not direct-human origin. Default titles prefer recorded native custom/AI titles and then meaningful human text. Display titles normalize control characters to spaces while the original message content remains unchanged. Forward migration `0002_codex_instruction_origins.sql` repairs legacy Codex defaults without replacing manually different titles or altering original content.
+Titles prefer native custom or AI titles, then meaningful user text. Complete Codex instruction and environment envelopes retain their native role with harness origin. Display titles normalize control characters to spaces. Migration 0002 repaired affected default titles while preserving manual titles and original text.
 
 ## Collection and projects
 
-Sources identify client session stores, not projects or callers. Starting cwd is session metadata: a session launched in `/home/ada` can be unassigned or associated with several repositories. Clients decide when to start or stop collection; the server has no `sources.paused` switch.
-
-`project_ids: []` means unassigned. The join table stores associations, not a duplicate JSON array. Optional initial labels must exist; unavailable labels reject the request before storage. Append sync preserves existing title, tags, and projects. Project administration, matching rules, and metadata PATCH APIs remain planned; see [project associations](project-associations.md).
+A session inherits member and device labels from its original collecting source. Setting a source’s member updates attribution for existing sessions immediately. Project labels are independent of launch directory and access. `project_ids: []` denotes an unassigned session. An upload can supply existing initial project IDs. Appends retain catalog edits. [Project associations](project-associations.md)
 
 ## Original files and acceptance
 
-One authenticated [file upload](sync.md) verifies actual length/hash and fully parses before registering/storing immutable bytes, then commits file/catalog state before HTTP 200. Native transcripts are JSONL, so there is no per-transcript MIME column. Artifacts retain their actual MIME types.
+The API verifies and accepts one complete native snapshot per transaction. Proven prefix growth advances the snapshot in its current generation. A changed prefix or shorter file starts another generation. Source references give line and byte ranges in the uncompressed original. S3 keys are recorded before upload so cleanup can identify objects left by an interrupted request. [Sync and recovery](sync.md)
 
-Every supplied native record must be supported and valid. A malformed or unsupported record rejects the whole file with HTTP 400 before any object registration, storage, or catalog publication. Only accepted valid originals are retained; previous accepted state remains unchanged on rejection.
+## Search storage
 
-Byte-changing uploads receive a new version. Verified prefix growth keeps the generation ID; rewrites preserve prior generations. Source references address original uncompressed line/byte ranges. Old append objects become unreferenced only after publication of the replacement; preserved rewrites stay protected.
-
-## Storage and access
-
-Every data surface uses the one instance API key; sources and projects are provenance/classification, not access partitions. All correct-key clients share the collection.
-
-PostgreSQL transactions publish one file's accepted state. S3/network I/O happens outside them. Objects use fresh never-reused keys and are recorded before upload so crashes leave tracked orphans rather than published missing bytes. Only old unreferenced objects are eligible for periodic cleanup; object lifecycle/status columns, import tables, and job queues are unnecessary.
-
-There is no atomic multi-file acceptance. Clients save pending snapshots and checkpoint each successful receipt separately. Local file disappearance never deletes server history. Session deletion and suppression remain planned and need their own complete contract; the current schema does not pretend to implement them.
+`search_passages` holds text with its original block location. `search_exchanges` groups passages on one branch and stores their full-text vector. File acceptance updates both with the canonical messages. Embedding profiles identify vector spaces. A profile-scoped cache in PostgreSQL holds text digests, pending work and finished vectors when pgvector is enabled. [Search and embeddings](search-and-embeddings.md)

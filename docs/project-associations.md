@@ -1,10 +1,6 @@
 # Project associations
 
-A project groups related sessions. It is optional metadata, independent of the native session store, the directory where a session started, and instance access.
-
-Status: optional labels and read filters are supported by the model. Project administration, manual mutation, and matching rules remain planned; examples of future assignment below are not current CLI commands.
-
-A session started in a home directory can be associated with a project elsewhere:
+A project is a catalog label for related sessions. A session can have zero, one or several projects, independently of its collecting source and launch directory.
 
 ```text
 source root:        /home/ada/.claude/projects
@@ -13,42 +9,16 @@ project:            payments
 repository:         /home/ada/work/payments
 ```
 
-The starting directory remains as recorded. Assigning a project updates the SessionDB catalog, without moving or rewriting the native session file.
-
 ## Collection and grouping
 
-| Concept | Purpose |
-| --- | --- |
-| Source | A configured harness session store on a device, such as `~/.codex/sessions`. |
-| Starting directory | The cwd recorded by the harness. Useful for browsing and optional matching rules. |
-| Project | A logical group of sessions, optionally linked to repository URLs. |
-| Access | The same instance key gives every client full access; labels do not partition content. |
-
-The sync client collects selected native stores even when no project matches. An unassigned session has `project_ids: []`; a session covering several projects can have several associations. A project need not correspond to one filesystem directory.
+The client syncs its selected native stores, subject to local exclusions. A session with `project_ids: []` is unassigned and still participates in search. An upload can supply existing project IDs as initial labels. The server rejects unknown labels before storage. [Automatic sync](sync.md)
 
 ## Assignment
 
-```sh
-sessiondb sources add --detect
-sessiondb sync --watch
-sessiondb sessions list --unassigned
-sessiondb sessions update SESSION_ID --project payments
-sessiondb sessions update SESSION_ID --project payments --project api-client
-sessiondb sessions update SESSION_ID --clear-projects
-```
+Project administration, later edits and directory matching rules are planned. The proposed `PATCH /sessions/{id}` replaces `project_ids`. Omit the field to keep existing associations or send `[]` to clear them. Sync preserves manual edits and the recorded cwd.
 
-The proposed update API accepts a replacement `project_ids` array. Omission leaves associations unchanged; an empty array clears them. It does not change `recorded_cwd`, source bindings, or instance access. Ordinary sync updates native content and preserves catalog edits.
-
-V1 supports explicit assignment and optional configured directory matching rules. Rules can supply initial associations for a newly collected session; unmatched sessions are still imported. Several matches add several associations instead of blocking collection. Rules do not overwrite later manual edits or reclassify an already imported session on every sync.
-
-Recorded repository metadata and paths mentioned in tool activity can inform suggestions. A textual mention of a repository is not conclusive evidence that the session belongs to that project. Automatic content-based classification is later work and is not required to collect or search history.
+Proposed directory rules can assign several initial labels. An unmatched session still syncs. Repository paths mentioned in tool calls can suggest labels but do not establish ownership.
 
 ## Search and access
 
-Project filters narrow the shared collection. Removing the final label makes a session unassigned; it does not delete it. All key holders retain full access regardless of labels. Use separate instances when content must be isolated.
-
-Keyword and configured semantic search include accessible unassigned sessions by default. The `unassigned` filter selects sessions with no project associations. A session associated with several matching projects appears once in the results.
-
-Projects have no archive lifecycle. Renaming a label does not stop collection or delete associated sessions.
-
-See [the data model](data-model.md), [automatic sync](sync.md), and [access control](access-control.md).
+Use a project UUID for `--project` or select unassigned sessions with `sessiondb sessions list --unassigned`. A session matching several selected projects appears once. Every instance key holder can read the whole collection regardless of labels. [Data model](data-model.md) · [Access control](access-control.md)

@@ -1,8 +1,6 @@
 # Architecture
 
-SessionDB consists of a server, a CLI with automatic sync, and a reusable async client SDK. Sessions contain messages/events/artifacts; sources explain file provenance and projects optionally classify sessions.
-
-Status: accepted first-build architecture, revised by [ADR 0014](decisions/0014-sessions-and-synchronous-files.md).
+The workstation CLI reads native transcripts and sends snapshots to the HTTP API. PostgreSQL holds normalized messages, session metadata and search indexes. S3-compatible storage holds immutable originals and artifacts.
 
 ## System boundary
 
@@ -15,44 +13,30 @@ flowchart LR
     A --> S[(Immutable S3 originals and artifacts)]
 ```
 
-Clients send one bounded native file through the API, not directly to S3. PostgreSQL holds explicit session/message/event metadata and typed content; immutable original/artifact bytes live in an existing S3-compatible store. PostgreSQL also holds the derived keyword index. Optional pgvector storage holds immutable-profile embeddings from the configured provider.
-
 ## Rust workspace
 
-| Package | Purpose |
+| Package | Responsibility |
 | --- | --- |
-| `sessiondb-types` | Public transport-independent resources, requests, responses, and errors. |
-| `sessiondb-adapters` | Harness discovery metadata and native normalization, without server/database dependencies. |
-| `sessiondb-client` | Typed async HTTP, bearer authentication, multipart upload, pagination, and downloads. |
-| `sessiondb-cli` | Human/machine output, server URL selection, local snapshots/checkpoints, one-shot and watch sync. |
-| `sessiondb-server` | HTTP, key verification, per-file ingestion, catalog reads, immutable object storage, orphan cleanup. |
+| `sessiondb-types` | Public resources, requests, responses and API errors. |
+| `sessiondb-adapters` | Harness discovery metadata and native record normalization. |
+| `sessiondb-client` | Async HTTP, bearer authentication, multipart uploads, downloads and pagination. |
+| `sessiondb-cli` | User commands, source selection, snapshots, checkpoints and background sync. |
+| `sessiondb-server` | Authenticated API, ingestion, catalog reads, storage, search and cleanup. |
 
-Use focused server modules rather than another framework or compatibility layer. Shared DTOs do not replace [OpenAPI](openapi.yaml); SDK callers do not depend on internal server structs.
-
-The locked baseline uses Rust 2024/Rust 1.94.1, Tokio/axum, serde, SQLx, reqwest, clap, tracing, and the official AWS S3 client. SeaweedFS 4.54 and `aws-sdk-s3` 1.159.0 with behavior version `v2026_11_10` are the reference pair. [Reference validation](validation/reference-stack.md) records historical compatibility experiments, not proof of this redesign.
+The workspace uses Rust 2024 with Rust 1.94.1, Tokio, axum, serde, SQLx, reqwest, clap, tracing and the AWS S3 SDK. Public clients depend on transport types. The server owns its database types. [OpenAPI](openapi.yaml) · [Reference stack](validation/reference-stack.md)
 
 ## Request execution
 
-1. Authenticate with the required instance key and validate exactly one metadata/file pair.
-2. Verify actual length and digest; detect already accepted identical content.
-3. Fully parse every supplied record before registering fresh object keys or uploading immutable original/artifact bytes.
-4. Recheck optimistic file version and publish file, generation, sessions, messages, keyword passages, exchange vectors, events and artifacts in one PostgreSQL transaction.
-5. Return HTTP 200 with the accepted file, related session IDs, and unchanged flag.
-
-S3 I/O is outside catalog transactions. Concurrent conflicting publication returns `409`; a disconnect can be retried from the saved snapshot. Unsupported or malformed files reject with HTTP 400 before any storage/catalog mutation. There is no persisted upload state, batch reservation, verification queue, worker lease, or parse polling.
-
-Each request is individually accepted; multiple files have no shared atomicity guarantee. The client checkpoints each successful receipt. Appends retain generation identity after full-prefix verification; rewrites retain older generations.
+1. Authenticate and verify one file’s metadata, size and digest. Return the current receipt for identical accepted bytes.
+2. Parse every native record. Invalid input returns HTTP 400 before object registration.
+3. Register fresh object keys, then upload the original and artifacts. S3 calls run outside database transactions.
+4. Recheck the file version. Commit the generation, session data and derived keyword index together, or return `409 version_conflict` for a stale write.
+5. Return the HTTP 200 receipt. The client checkpoints that file and can retry a lost response. [Upload contract](sync.md#one-file-http-contract)
 
 ## Consistency and cleanup
 
-Read handlers map explicit catalog columns. Full message content is persisted once; previews/URLs are computed at read time. Native branches, subagents, inherited files, known structural metadata, artifact bytes, ranges, and ZIP exports remain available; unknown native kinds reject the file.
+A verified append advances the snapshot within the same generation. A rewrite retains the earlier generation. The server derives previews and content URLs from full messages at read time. Cleanup removes unreferenced object rows, then deletes the associated S3 keys. Never-reused keys protect a later upload from a delayed deletion. [Data model](data-model.md)
 
-Periodic orphan cleanup removes only unreferenced old object metadata transactionally, then deletes corresponding S3 keys outside the transaction. Foreign keys protect publication and never-reused keys protect against delayed deletion. This is not a generic task/workflow subsystem.
+## Retrieval
 
-The eleven domain tables originate in immutable `0001_catalog.sql`. Athena is deployed, so subsequent schema/data repairs use forward migrations without old protocol aliases or state resets. All `/v1` resources use one shared key and all key holders see the same collection.
-
-## Applications and future retrieval
-
-The HTTP API is the interoperability boundary for SessionDB clients and other applications. SessionDB will provide the agent-facing history workflows described in [ADR 0022](decisions/0022-on-demand-history.md). The calling agent can interpret evidence retrieved through those interfaces.
-
-Keyword retrieval uses a GIN index over branch-specific exchange segments and returns source passages. A background indexer embeds changed exchange text through an enabled profile. Hybrid retrieval combines exact cosine and keyword rankings. Project administration and change feeds are planned. Storage, sync, and reads must remain useful without a model endpoint.
+PostgreSQL uses a GIN index over branch-specific exchange segments. With an embedding profile enabled, a background worker embeds changed segments and member passages. Hybrid search combines keyword ranks and exact pgvector cosine ranks, then returns an excerpt linked to an original message. [Search and embeddings](search-and-embeddings.md)

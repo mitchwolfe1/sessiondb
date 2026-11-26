@@ -1,65 +1,39 @@
 # Harness adapters
 
-Adapters give native Codex, Claude Code, and Pi sessions a consistent SessionDB representation while preserving original files. They are implemented in `sessiondb-adapters` and do not require a running harness, model credentials, or database access.
-
-Status: implemented bounded adapter contract. Native format support must be verified against versioned synthetic fixtures; new producer kinds are not silently accepted as unknown data.
-
-## Adapter responsibilities
-
-Each adapter can discover default/configured roots, inspect recorded cwd and repository metadata, select supporting artifacts, normalize a bounded native record stream, and report native session relationships. Discovery is usable by the CLI; normalization runs on the server before acceptance or storage.
-
-Outputs include session metadata, messages/content blocks, tool calls/results, structural events, and relationships. Keep source-relative references for artifacts. Reject the entire file on unsupported or malformed native records before any storage or publication.
-
-The adapter reports observed metadata without making project assignment a collection requirement. It must not perform HTTP requests to native content URLs or execute recorded commands.
+`sessiondb-adapters` reads supported native records without a running harness, database or model credentials. The CLI discovers source roots. The server normalizes complete files before acceptance, preserving original bytes and source-relative artifact references. An unsupported or malformed record rejects the file.
 
 ## Native support matrix
 
-| Harness | Primary transcript locations | Important behavior |
+| Harness | Default transcript stores | Session structure |
 | --- | --- | --- |
-| Codex | `CODEX_HOME/sessions`, `CODEX_HOME/archived_sessions` | Typed rollout records; model items and UI events can overlap; newer forks inherit another rollout prefix. |
-| Claude Code | Configured home or `~/.claude/projects` | Parent-linked records, per-session subagent files, tool results in user-role blocks, external tool outputs. |
-| Pi | Configured session directory or `~/.pi/agent/sessions` | Versioned header, entry tree, system prompt updates, compaction, context edits, and extension entries. |
+| Codex | `$CODEX_HOME/sessions`, `$CODEX_HOME/archived_sessions` | Rollout records, with bounded parent references on newer forks. |
+| Claude Code | `$CLAUDE_CONFIG_DIR/projects` (usually `~/.claude/projects`) | Parent-linked records, including separate subagent files. |
+| Pi | Configured session directory (usually `~/.pi/agent/sessions`) | Versioned header and a tree of entries. |
 
-Paths are defaults, not a requirement that data lives under a particular username or OS home. Honor provider configuration and explicit overrides. Windows collection is a later platform target; do not mistake path encoding for a portable source ID.
+Explicit source roots override discovery. The parser reads supported inline artifacts and allowlisted supporting files. It treats recorded commands and remote URLs as data.
 
 ## Codex
 
-Read metadata from `session_meta`, per-turn settings from `turn_context`, model-facing messages/tools from `response_item`, and relevant lifecycle/structural events from `event_msg` and other typed records. Avoid returning a second visible message merely because the same action is also projected as a completed UI item.
+`session_meta` supplies identity and launch metadata, `turn_context` supplies turn settings, and `response_item` supplies messages and tools. UI events can repeat an action already represented in a model item. The adapter emits that visible action once.
 
-Resolve call/results by native call IDs where available. Preserve opaque encrypted reasoning/replay fields as original data, without presenting them as readable hidden reasoning. Keep model/phase information when recorded.
+Function calls and results use native call IDs where available. Recorded web searches, opens and in-page finds become tool calls. A completion without an action stays an event. Tool definitions, world-state snapshots, token usage, reasoning configuration changes and agent-to-agent messages retain their native fields. Inline images become ordered artifact references.
 
-Known web-search items normalize recorded actions as tool calls without fabricating IDs or results. Tool-definition items, world-state snapshots, and token-usage records remain complete structural events. Complete injected AGENTS.md and environment-context messages retain native content and roles but use harness origin, so they do not supply default human-request titles.
-
-Web-search records support searches, page opens, and in-page finds. A completion record with no action remains an event. Reasoning configuration updates and agent-to-agent messages and their metadata remain structural events, preserving the recorded author, recipient, and content. Base64 data images in messages and tool results produce ordered artifact references with the recorded media type.
-
-Newer metadata can distinguish thread ID, root session ID, fork ancestry, and `history_base` references to a bounded parent rollout. Resolve references through retained source bindings; preserve unresolved references when a parent is missing. Rollback and compaction are recorded events, not permission to erase original source bytes.
-
-Codex's local SQLite history projections and prompt-recall file are not substitutes for the native rollout. V1 collection uses rollout files and explicitly selected artifacts rather than synchronizing the provider's live SQLite databases.
+Complete instruction and environment envelopes retain user role with harness origin. Encrypted reasoning stays opaque. Fork metadata can distinguish thread, root session and `history_base` rollout. Missing parents remain unresolved. Compaction and rollback are recorded events. Collection uses rollout files and supported artifacts.
 
 ## Claude Code
 
-Do not require a fixed first-line header. Session metadata can appear on repeated records. Distinguish transcript record UUIDs from provider response IDs; several assistant rows can share one model response and repeated usage data. Usage aggregation must count the recorded response correctly rather than summing every repeated block row.
+Session metadata may first appear after other records. Transcript UUIDs identify entries. A provider response ID can span several contiguous fragments on a branch. The adapter retains their anchors and counts repeated usage once. User-role `tool_result` blocks become canonical tool output.
 
-Tool calls are assistant `tool_use` blocks; results can be `tool_result` blocks in user messages. Preserve meta/summary markers and distinguish them from a direct human input. Include parent-linked non-message nodes needed to connect conversation branches.
+Parent-linked attachments and other structural nodes preserve ancestry. Native titles, permission changes, session-owner, cost, bridge, tool-usage, ATIS, file-history and API request/shape/blob metadata remain events. Tool-reference results preserve the tool name, order and extension fields.
 
-Mode/permission changes, native attachments, and AI/custom titles are structural events with their complete native fields. Attachment nodes remain part of ancestor traversal; recognizing them does not authorize following arbitrary paths or fetching external content.
-
-Session-owner, cost, bridge, tool-usage, ATIS, file-history-delta, and API request/shape/blob metadata are retained as structural events. A tool result can contain a `tool_reference` block naming a tool. Its JSON retains the name, order, and recorded extension fields.
-
-Claude can replay a preserved segment using earlier message and attachment UUIDs. Each normalized message occurrence retains its native record UUID and byte/line anchor. Later occurrences get distinct canonical IDs, and descendants follow the corresponding occurrence on their recorded branch.
-
-Subagent files may share their parent's session ID; agent identity and source file scope keep them separate. Nested workflow directories and `fork-context-ref` records must not merge a child into its parent. Resolve external tool outputs only through the adapter's artifact allowlist.
+A replay can reuse message and attachment UUIDs. Each occurrence gets its own canonical ID and byte/line anchor. Subagents may share the parent’s session ID. Agent identity and file scope distinguish children, including nested workflows and `fork-context-ref` records.
 
 ## Pi
 
-Read the session header and retain its format version and optional parent session reference. Entries link through `id` and `parentId`; the header is not an entry node. Preserve typed system/user/assistant/tool-result messages, model/thinking changes, and extension metadata.
+The header records the format version and optional parent session. Entry IDs and `parentId` define branches. Non-message nodes can connect conversation parents. The adapter retains ordered text, reasoning, tool calls and tool results, and extracts supported native images.
 
-`custom` extension state is not a message. `custom_message` contributes recorded context. `compaction`, `branch_summary`, and `context_edit` alter model-context interpretation without removing the older recorded history. Keep them as structural events and distinguish conversation ancestry from operation nesting.
-
-Entry timestamps are ISO strings; nested message timestamps use epoch milliseconds. Preserve the distinction when normalizing times. Native image blocks can be extracted into instance-key-protected artifacts while originals remain intact.
+`custom` is extension state. `custom_message` contributes recorded context with harness origin. Model and thinking changes, system prompt updates, compaction, branch summaries and context edits remain events. Entry timestamps use ISO strings and nested message timestamps use epoch milliseconds.
 
 ## Compatibility and fixtures
 
-Record harness name, native client version when available, format version, and adapter version. Publish a tested compatibility matrix at release time instead of claiming all future versions work. Missing fields have explicit unknown states; unknown native types reject the file.
-
-Create synthetic fixtures for ordinary conversations, tool calls, repeated usage, branches, compaction, inherited context, subagents, artifacts, malformed records, and incomplete tails. Keep expected normalized results small enough for review. Tests must verify source references and the complete user-visible session behavior, including explicit unresolved links for missing relationships and rejection of unsupported records.
+Add a versioned synthetic fixture for each new record family, including expected normalized content, relationships and source anchors. Cover invalid input and partial tails alongside accepted records. [Native fixtures](../fixtures/README.md) · [Content contract](normalized-content.md)
