@@ -811,7 +811,7 @@ paths:
         schema: {type: string, format: uuid}
       responses:
         '200':
-          description: Bounded message previews in conversation order
+          description: Bounded message previews in conversation order. Long answers include their opening text and a link to the full content.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/MessageContext'}

@@ -56,7 +56,7 @@ Optional message `source_refs` records identify file generations and exact nativ
 
 ## Previews and expansion
 
-Message previews are bounded to 64 KiB of UTF-8 content. Text can be shortened at a valid UTF-8 boundary. Oversized structured blocks are replaced by `content_reference`; tool input JSON is never cut into an invalid or misleading partial value. `truncated` is true whenever a preview omits content.
+Message previews are bounded to 64 KiB of UTF-8 content. A preview reserves room for the first nonblank text block of an ordinary user or assistant message. It keeps the whole block when it fits by itself. For longer text it shows the opening paragraph, clipped at a UTF-8 boundary when necessary. The budget includes JSON escaping. Returned blocks retain their original order. Search block indexes and reference indexes address the full content. Oversized structured blocks are replaced by `content_reference`; tool input JSON is never cut into an invalid or misleading partial value. `truncated` is true whenever a preview omits content.
 
 `GET /messages/{id}/content` returns full canonical blocks without conditional-read metadata. Expansion reads current content; it does not guarantee a snapshot matching an earlier preview. Artifact bytes remain separate from full normalized JSON.
 

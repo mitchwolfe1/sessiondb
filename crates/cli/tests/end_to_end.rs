@@ -1996,6 +1996,101 @@ async fn search_indexes_full_exchange_text_and_only_the_selected_branch() {
         .map(|m| m.message_id)
         .collect();
     assert_eq!(ids.len(), 5);
+    verify_opened_answer(&server, &client, root.path(), source.id).await;
+}
+
+async fn verify_opened_answer(
+    server: &Server,
+    client: &Client,
+    root: &std::path::Path,
+    source: Uuid,
+) {
+    let opening = "## Finding\n\nThe nightly batch kept the cache busy.";
+    let answer = format!(
+        "{opening}\n\n{}\nFinal check: ceruleantracer.",
+        "Detailed evidence. ".repeat(200)
+    );
+    let reasoning = "Earlier inspection. ".repeat(4000);
+    let native = format!(
+        "{}\n{}\n",
+        json!({"type":"session","version":3,"id":"preview-report","cwd":"/fixture"}),
+        json!({"type":"message","id":"reply","parentId":null,"message":{"role":"assistant","content":[
+            {"type":"thinking","thinking":reasoning},{"type":"text","text":answer}]}})
+    );
+    let receipt = ingest(
+        client,
+        source,
+        "preview-report.jsonl",
+        native.as_bytes().to_vec(),
+        None,
+    )
+    .await;
+    let messages = client
+        .messages(receipt.session_ids[0], &MessageFilter::default())
+        .await
+        .unwrap();
+    let id = messages.data[0].id;
+    let url = format!("{}/v1/messages/{id}/content", server.url);
+    assert!(messages.data[0].truncated);
+    assert_eq!(
+        messages.data[0].content.last(),
+        Some(&ContentBlock::Full(FullContentBlock::text(&answer)))
+    );
+    let context = client
+        .read_around(id, &AroundOptions::default())
+        .await
+        .unwrap();
+    let anchor = &context.data[0];
+    assert_eq!(context.anchor_id, id);
+    assert_eq!(anchor.id, id);
+    assert!(anchor.truncated);
+    assert_eq!(anchor.content_url.as_deref(), Some(url.as_str()));
+    assert!(serde_json::to_vec(&anchor.content).unwrap().len() <= 2048);
+    assert!(
+        matches!(&anchor.content[..],[ContentBlock::Reference(r),ContentBlock::Full(FullContentBlock::Text{text})]
+        if r.block_index==0 && r.original_type=="reasoning" && text==opening)
+    );
+
+    let searched = cli(
+        server,
+        root,
+        &["search", "--open-first", "--json", "ceruleantracer"],
+    )
+    .await;
+    assert!(searched.status.success());
+    let page: Value = serde_json::from_slice(&searched.stdout).unwrap();
+    assert_eq!(
+        page["first_context"],
+        serde_json::to_value(&context).unwrap()
+    );
+    assert_eq!(page["data"][0]["block_index"], 1);
+    let rendered = cli(server, root, &["search", "--open-first", "ceruleantracer"]).await;
+    assert!(rendered.status.success());
+    let output = String::from_utf8(rendered.stdout).unwrap();
+    let original = output.split_once("Original exchange\n").unwrap().1;
+    assert!(original.contains(opening));
+    assert!(original.contains(&format!("sessiondb messages content {id}")));
+    assert_eq!(original.matches(&url).count(), 1);
+    assert!(original.contains("[reasoning block 0 in full content]"));
+    assert!(!original.contains("ceruleantracer"));
+
+    let full = client.content(id).await.unwrap();
+    assert_eq!(
+        full.content,
+        [
+            FullContentBlock::Reasoning {
+                text: reasoning,
+                redacted: false
+            },
+            FullContentBlock::text(answer)
+        ]
+    );
+    let mut raw = Vec::new();
+    client
+        .original_to(source, receipt.file.id, None, &mut raw)
+        .await
+        .unwrap();
+    assert_eq!(raw, native.as_bytes());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

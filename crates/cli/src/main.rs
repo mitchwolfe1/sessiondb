@@ -637,15 +637,29 @@ fn show_message(out: &mut dyn Write, m: &Message) -> io::Result<()> {
             ContentBlock::Full(
                 FullContentBlock::Text { text } | FullContentBlock::Reasoning { text, .. },
             ) => writeln!(out, "{}", clean(text)),
+            ContentBlock::Reference(reference)
+                if m.truncated && m.content_url.as_ref() == Some(&reference.content_url) =>
+            {
+                writeln!(
+                    out,
+                    "[{} block {} in full content]",
+                    clean(&reference.original_type),
+                    reference.block_index
+                )
+            }
             other => writeln!(out, "{}", serde_json::to_string(other).unwrap_or_default()),
         }?;
     }
     if m.truncated {
-        writeln!(
+        write!(
             out,
             "[Content shortened; use sessiondb messages content {}]",
             m.id
         )?;
+        if let Some(url) = &m.content_url {
+            write!(out, " {}", clean(url))?;
+        }
+        writeln!(out)?;
     }
     writeln!(out)
 }

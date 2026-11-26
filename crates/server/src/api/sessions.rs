@@ -3,7 +3,8 @@ use axum::{body::Body, http::HeaderMap};
 use serde_json::json;
 use sessiondb_types::{
     AroundOptions, Artifact, ContentBlock, ContentReference, FullContent, FullContentBlock,
-    Message, MessageContext, MessageFilter, PREVIEW_BYTES, ReferenceType, Session, SessionFilter,
+    Message, MessageContext, MessageFilter, Origin, PREVIEW_BYTES, ReferenceType, Role, Session,
+    SessionFilter,
 };
 use sqlx::{Postgres, QueryBuilder, postgres::PgRow};
 use tokio_util::io::ReaderStream;
@@ -307,37 +308,107 @@ fn bounded_preview(row: &PgRow, base: &str, budget: usize) -> ApiResult<Message>
         source_refs: row.try_get::<sqlx::types::Json<_>, _>("source_refs")?.0,
     };
     let blocks: Vec<FullContentBlock> = row.try_get::<sqlx::types::Json<_>, _>("content")?.0;
-    let mut used = 2;
-    for (index, block) in blocks.into_iter().enumerate() {
-        let separator = usize::from(!message.content.is_empty());
+    let url = format!(
+        "{}/v1/messages/{}/content",
+        base.trim_end_matches('/'),
+        message.id
+    );
+    let prioritize_text =
+        matches!(message.role, Role::User | Role::Assistant) && message.origin != Origin::Harness;
+    (message.content, message.truncated) = preview_blocks(blocks, budget, &url, prioritize_text)?;
+    message.content_url = message.truncated.then_some(url);
+    Ok(message)
+}
+
+fn preview_blocks(
+    blocks: Vec<FullContentBlock>,
+    budget: usize,
+    url: &str,
+    prioritize_text: bool,
+) -> ApiResult<(Vec<ContentBlock>, bool)> {
+    // Allocate space to visible answer and request text first. Emit the chosen blocks in native order.
+    let (visible_text, other_blocks): (Vec<_>, Vec<_>) =
+        blocks.into_iter().enumerate().partition(|(_, b)| {
+            prioritize_text
+                && matches!(b, FullContentBlock::Text { text } if !text.trim_start().is_empty())
+        });
+    let text_overhead = encoded_len(&FullContentBlock::text(""))?;
+    let mut selected = Vec::new();
+    let mut used = 2; // JSON array brackets
+    let mut truncated = false;
+    for (index, mut block) in visible_text.into_iter().chain(other_blocks) {
+        let separator = usize::from(!selected.is_empty());
+        let available = budget.saturating_sub(used + separator);
+        if prioritize_text
+            && let FullContentBlock::Text { text } = &mut block
+            && !text.trim_start().is_empty()
+            && available > text_overhead
+        {
+            let end = text_opening(text, available - text_overhead).len();
+            if end > 0 && end < text.len() {
+                text.truncate(end);
+                truncated = true;
+            }
+        }
         let len = encoded_len(&block)?;
-        if used + separator + len <= budget {
-            message.content.push(ContentBlock::Full(block));
+        if len <= available {
+            selected.push((index, ContentBlock::Full(block)));
             used += separator + len;
         } else {
-            message.truncated = true;
-            let url = message.content_url.get_or_insert_with(|| {
-                format!(
-                    "{}/v1/messages/{}/content",
-                    base.trim_end_matches('/'),
-                    message.id
-                )
-            });
+            truncated = true;
             let reference = ContentReference {
                 block_type: ReferenceType::ContentReference,
-                content_url: url.clone(),
+                content_url: url.to_owned(),
                 block_index: index,
                 original_type: block.kind().into(),
             };
             let len = encoded_len(&reference)?;
-            if used + separator + len > budget {
+            if len > available {
                 break;
             }
-            message.content.push(ContentBlock::Reference(reference));
+            selected.push((index, ContentBlock::Reference(reference)));
             used += separator + len;
         }
     }
-    Ok(message)
+    selected.sort_unstable_by_key(|(index, _)| *index);
+    Ok((
+        selected.into_iter().map(|(_, block)| block).collect(),
+        truncated,
+    ))
+}
+
+// Count the bytes serde_json writes inside the string quotes. Stop at a complete
+// UTF-8 character, including when control-character escaping consumes the budget.
+fn text_opening(text: &str, mut available: usize) -> &str {
+    for (offset, ch) in text.char_indices() {
+        let bytes = match ch {
+            '"' | '\\' | '\n' | '\r' | '\t' | '\u{0008}' | '\u{000c}' => 2,
+            '\u{0000}'..='\u{001f}' => 6,
+            _ => ch.len_utf8(),
+        };
+        if bytes > available {
+            return opening_paragraph(&text[..offset]);
+        }
+        available -= bytes;
+    }
+    text
+}
+
+fn opening_paragraph(prefix: &str) -> &str {
+    let mut end = 0;
+    let mut has_body = false;
+    for line in prefix.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if trimmed.is_empty() && has_body {
+            return prefix[..end].trim_end_matches(['\r', '\n']);
+        }
+        // A leading Markdown heading introduces the paragraph that follows it.
+        if !trimmed.is_empty() && !trimmed.trim_start_matches('#').starts_with([' ', '\t']) {
+            has_body = true;
+        }
+        end += line.len();
+    }
+    prefix
 }
 
 fn encoded_len(value: &impl Serialize) -> ApiResult<usize> {
@@ -515,4 +586,77 @@ pub(super) async fn artifact_content(
         &headers,
     )
     .await
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    #[test]
+    fn text_opening_respects_json_escaping_and_utf8_boundaries() {
+        let mut text = String::from("Café 🦀 \"\\/");
+        for ch in (0..=31).map(char::from) {
+            text.push(ch);
+            text.push('x'); // keep this test in one paragraph
+        }
+        text.push('\u{007f}');
+        let mut last = 0;
+        for (index, ch) in text.char_indices() {
+            let end = index + ch.len_utf8();
+            let wire_bytes = encoded_len(&&text[..end]).unwrap() - 2;
+            assert_eq!(text_opening(&text, wire_bytes), &text[..end]);
+            assert_eq!(text_opening(&text, wire_bytes - 1), &text[..last]);
+            last = end;
+        }
+    }
+
+    #[test]
+    fn visible_blocks_get_space_before_earlier_metadata_and_keep_native_order() {
+        let heading = "## Finding\r\n\r\nThe retry succeeded.";
+        let long = format!("{heading}\r\n \t\r\n{}", "other details".repeat(400));
+        let reasoning = FullContentBlock::Reasoning {
+            text: "x".repeat(1960),
+            redacted: false,
+        };
+        let blocks = vec![
+            reasoning.clone(),
+            FullContentBlock::text("Status"),
+            FullContentBlock::text(long.clone()),
+        ];
+        let (preview, truncated) = preview_blocks(blocks.clone(), 2048, "/full", true).unwrap();
+        assert!(truncated);
+        assert!(matches!(&preview[..],
+            [ContentBlock::Reference(r), ContentBlock::Full(FullContentBlock::Text{ text:a }), ContentBlock::Full(FullContentBlock::Text{ text:b })]
+            if r.block_index==0 && r.original_type=="reasoning" && a=="Status" && b==heading));
+        assert!(encoded_len(&preview).unwrap() <= 2048);
+
+        let exact = encoded_len(&blocks).unwrap();
+        let (full, truncated) = preview_blocks(blocks.clone(), exact, "/full", true).unwrap();
+        assert!(!truncated);
+        assert_eq!(
+            full,
+            blocks
+                .into_iter()
+                .map(ContentBlock::Full)
+                .collect::<Vec<_>>()
+        );
+
+        let mut crowded = vec![reasoning; 80];
+        crowded.push(FullContentBlock::text("A later answer still fits."));
+        let (preview, truncated) = preview_blocks(crowded, 2048, "/full", true).unwrap();
+        assert!(truncated && encoded_len(&preview).unwrap() <= 2048);
+        assert_eq!(
+            preview.last(),
+            Some(&ContentBlock::Full(FullContentBlock::text(
+                "A later answer still fits."
+            )))
+        );
+
+        let (injected, truncated) =
+            preview_blocks(vec![FullContentBlock::text(long)], 2048, "/full", false).unwrap();
+        assert!(
+            truncated
+                && matches!(&injected[..], [ContentBlock::Reference(r)] if r.original_type=="text")
+        );
+    }
 }

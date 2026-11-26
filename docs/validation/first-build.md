@@ -6,6 +6,10 @@ Terminal verification exercised first-use hidden input, saved-key reuse and repl
 
 The CLI integration verifies that `connect` saves a verified server URL, a supplied URL takes precedence over an environment override for that command, and a rejected key preserves the previous config bytes. The Linux login-service test loads an older named config, switches the default between two loopback servers, and verifies that the running and restarted watcher retains its original destination and source roots. Config and local-state tests cover old registration receipts and the saved watch heartbeat.
 
+## Reading long answers
+
+The CLI integration opens a search hit in a long Pi assistant answer preceded by a large reasoning block. It verifies the opening paragraph, the full-content link, the 2 KiB serialized content limit, and exact normalized and native originals after the read. Unit tests cover JSON escaping, multibyte characters, leading Markdown headings and block order.
+
 ## Searching prior work
 
 The disposable PostgreSQL and pgvector integration verifies current-thread exclusion in keyword, semantic and hybrid search, scoped coverage and pagination, and deliberate searches of harness instructions. It covers copied files, the same native ID on another device or harness, and the CLI environment for all three harnesses. When 205 injected messages compete with one prior-work message, all three relevance modes return the original work first.
