@@ -14,6 +14,8 @@ pub struct SearchFilters {
     pub unassigned: bool,
     pub harnesses: Vec<Harness>,
     pub roles: Vec<Role>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub origins: Vec<Origin>,
     pub tags: Vec<String>,
     pub include_tools: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -22,6 +24,18 @@ pub struct SearchFilters {
     pub after: Option<DateTime<Utc>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub before: Option<DateTime<Utc>>,
+}
+
+/// Native identity of the caller. The SDK passes this as optional search URL parameters.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SearchContext {
+    pub current_harness: Harness,
+    pub current_native_session_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_member: Option<MemberHandle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_device_label: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

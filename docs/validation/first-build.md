@@ -6,6 +6,10 @@ Terminal verification exercised first-use hidden input, saved-key reuse and repl
 
 The CLI integration verifies that `connect` saves a verified server URL, a supplied URL takes precedence over an environment override for that command, and a rejected key preserves the previous config bytes. The Linux login-service test loads an older named config, switches the default between two loopback servers, and verifies that the running and restarted watcher retains its original destination and source roots. Config and local-state tests cover old registration receipts and the saved watch heartbeat.
 
+## Searching prior work
+
+The disposable PostgreSQL and pgvector integration verifies current-thread exclusion in keyword, semantic and hybrid search, scoped coverage and pagination, and deliberate searches of harness instructions. It covers copied files, the same native ID on another device or harness, and the CLI environment for all three harnesses. When 205 injected messages compete with one prior-work message, all three relevance modes return the original work first.
+
 ## Workstation privacy controls
 
 A disposable PostgreSQL and S3 test covers multiple excluded launch directories, all three native formats, changes during a backfill, old queued bytes followed by a public rewrite, withheld appends to accepted files, and restoring eligibility in a running watcher. It checks the fetched original bytes and team search results.

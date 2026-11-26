@@ -216,7 +216,15 @@ impl Client {
     }
     /// Rank matching exchanges and return bounded excerpts anchored to original messages.
     pub async fn search(&self, request: &SearchRequest) -> Result<SearchResponse> {
-        self.request(Method::POST, "v1/search", None::<&()>, Some(request))
+        self.search_from(request, None).await
+    }
+    /// Omit the caller's native conversation when a thread context is supplied.
+    pub async fn search_from(
+        &self,
+        request: &SearchRequest,
+        current: Option<&SearchContext>,
+    ) -> Result<SearchResponse> {
+        self.request(Method::POST, "v1/search", current, Some(request))
             .await
     }
     /// Read the anchor, its ancestors and one continuation. Forks expose child IDs.

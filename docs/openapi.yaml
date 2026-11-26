@@ -848,6 +848,28 @@ paths:
     parameters: []
     post:
       operationId: searchMessages
+      parameters:
+      - name: current_harness
+        in: query
+        description: Harness of the calling thread. Supply together with current_native_session_id.
+        schema:
+          $ref: '#/components/schemas/Harness'
+      - name: current_native_session_id
+        in: query
+        description: Native thread to omit before ranking and coverage. Requires current_harness.
+        schema:
+          type: string
+          minLength: 1
+      - name: current_member
+        in: query
+        description: Restrict active-thread exclusion to this collecting member.
+        schema:
+          $ref: '#/components/schemas/MemberHandle'
+      - name: current_device_label
+        in: query
+        description: Restrict active-thread exclusion to this collecting device.
+        schema:
+          type: string
       tags:
       - search
       summary: Search accessible sessions with optional project filters
@@ -1727,6 +1749,12 @@ components:
             - system
             - tool
             - unknown
+        origins:
+          type: array
+          description: Match messages with these recorded origins before scoring.
+          items:
+            type: string
+            enum: [native_user, model, tool, harness, unknown]
         tags:
           type: array
           items:

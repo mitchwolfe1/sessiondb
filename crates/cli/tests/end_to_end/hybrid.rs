@@ -489,6 +489,10 @@ async fn native_vectors_backfill_filter_reuse_and_recover() {
             .len(),
         2
     );
+    search_context::verify(&server, &api, root.path(), next.id).await;
     server.stop();
     mock.abort();
 }
+
+#[path = "search_context.rs"]
+mod search_context;

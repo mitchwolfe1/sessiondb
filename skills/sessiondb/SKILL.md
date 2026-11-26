@@ -18,7 +18,8 @@ When prior work could be useful, look it up with the configured SessionDB CLI. U
 
 1. Run `sessiondb search --mode hybrid --open-first -- "question or distinctive terms"` with the scope flags before `--`. The page shows up to three hits and includes the first hit’s original exchange on its branch. Add `--json` for structured fields such as speaker origin or timestamps. Use `--mode keyword` for a literal or quoted phrase and `--mode keyword --sort newest` for recent activity. Filters include `--harness`, `--role`, `--after`, `--before`, `--project PROJECT_UUID` and `--include-tools`. Continue with the returned cursor and the same query and filters.
 2. Check the original against the task. For another hit, follow its `show_command`, which supplies `--leaf` when needed. Use `-B` and `-A` to inspect earlier context or later corrections. Expand truncated originals with `sessiondb messages content MESSAGE_ID`. On older clients, omit `--open-first` and open the relevant hit with its `show_command`.
-3. Cite the message URL. Check the member, device, speaker, origin, date and branch. Use the project IDs and recorded cwd to assess applicability. For independent evidence, compare the source, harness and `native_session_id` from `sessiondb sessions show SESSION_ID --json` with the current conversation. Skip self-matches, repeated prompts and quoted recaps.
+3. Search omits the active conversation when the harness identifies it. Use `--include-current` to audit the current thread or `--origin harness` to find injected instructions.
+4. Cite the message URL. Check the member, device, speaker, origin, date and branch. Use the project IDs and recorded cwd to assess applicability. For independent evidence, compare the source, harness and `native_session_id` from `sessiondb sessions show SESSION_ID --json` with the current conversation. Skip self-matches, repeated prompts and quoted recaps.
 
 ## Preferences and cross-session questions
 

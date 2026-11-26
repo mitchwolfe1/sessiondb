@@ -1,7 +1,7 @@
 use super::*;
 use sessiondb_types::{
-    MemberHandle, Role, SearchCoverage, SearchMatch, SearchMode, SearchRequest, SearchResponse,
-    SearchSort,
+    MemberHandle, Role, SearchContext, SearchCoverage, SearchMatch, SearchMode, SearchRequest,
+    SearchResponse, SearchSort,
 };
 
 #[derive(Serialize, Deserialize)]
@@ -10,10 +10,38 @@ struct SearchCursor {
     offset: i64,
 }
 
+fn current_thread(uri: &axum::http::Uri) -> ApiResult<Option<SearchContext>> {
+    if uri.query().is_none_or(str::is_empty) {
+        return Ok(None);
+    }
+    let axum::extract::Query(context) = axum::extract::Query::<SearchContext>::try_from_uri(uri)
+        .map_err(|_| {
+            ApiError::bad(
+                "invalid_query",
+                "Supply current_harness and current_native_session_id together.",
+            )
+        })?;
+    if context.current_native_session_id.trim().is_empty()
+        || context.current_native_session_id.contains('\0')
+        || context
+            .current_device_label
+            .as_deref()
+            .is_some_and(|d| !sources::valid_device(d))
+    {
+        return Err(ApiError::bad(
+            "invalid_query",
+            "The current thread identity is invalid.",
+        ));
+    }
+    Ok(Some(context))
+}
+
 pub(super) async fn search(
     State(state): State<Arc<AppState>>,
+    uri: axum::http::Uri,
     ApiJson(request): ApiJson<SearchRequest>,
 ) -> ApiResult<Json<SearchResponse>> {
+    let current = current_thread(&uri)?;
     let query = request.query.trim();
     let filters = &request.filters;
     let size = request.limit.unwrap_or(3);
@@ -69,7 +97,14 @@ pub(super) async fn search(
                 })?,
         )
     };
-    let request_scope = ("search", query, filters, request.mode, request.sort);
+    let request_scope = (
+        "prior-work-search",
+        query,
+        filters,
+        request.mode,
+        request.sort,
+        &current,
+    );
     let scope = match &profile {
         Some(profile) => scope((request_scope, profile.id))?,
         None => scope(request_scope)?,
@@ -125,7 +160,31 @@ pub(super) async fn search(
         .bind(offset)
         .bind(operators)
         .bind(filters.member.as_ref().map(MemberHandle::as_str))
-        .bind(&filters.device_label);
+        .bind(&filters.device_label)
+        .bind(current.as_ref().map(|c| c.current_harness.as_str()))
+        .bind(
+            current
+                .as_ref()
+                .map(|c| c.current_native_session_id.as_str()),
+        )
+        .bind(
+            current
+                .as_ref()
+                .and_then(|c| c.current_member.as_ref())
+                .map(MemberHandle::as_str),
+        )
+        .bind(
+            current
+                .as_ref()
+                .and_then(|c| c.current_device_label.as_deref()),
+        )
+        .bind(
+            filters
+                .origins
+                .iter()
+                .map(|o| o.as_str())
+                .collect::<Vec<_>>(),
+        );
     if let Some(profile) = &profile {
         let vector = state
             .embedding_client

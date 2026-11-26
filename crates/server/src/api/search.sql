@@ -9,7 +9,7 @@
     ORDER BY p.message_id, matched_words DESC, score DESC, leaf_id, is_tool, segment
 ), page AS MATERIALIZED (
     SELECT * FROM anchored
-    ORDER BY sort_time DESC, matched_words DESC, score DESC, leaf_id, is_tool, segment
+    ORDER BY sort_time DESC, is_instruction, matched_words DESC, score DESC, leaf_id, is_tool, segment
     LIMIT $12 OFFSET $13
 )
 SELECT coverage.*, querytree(k.query) AS positive, page.*, src.member, src.device_label,
@@ -20,4 +20,4 @@ SELECT coverage.*, querytree(k.query) AS positive, page.*, src.member, src.devic
 FROM coverage CROSS JOIN keywords k LEFT JOIN page ON true
 LEFT JOIN sources src ON src.id = page.source_id
 LEFT JOIN search_passages p ON p.id = page.anchor
-ORDER BY sort_time DESC, matched_words DESC, score DESC, leaf_id, is_tool, segment
+ORDER BY sort_time DESC, is_instruction, matched_words DESC, score DESC, leaf_id, is_tool, segment

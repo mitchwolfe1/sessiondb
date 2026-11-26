@@ -39,6 +39,12 @@ The background indexer embeds each exchange segment and its member passages. The
 
 PostgreSQL persists pending inputs, expiring claims and retry times. An orderly shutdown releases outstanding claims. Failed batches back off and retry individual inputs. Search follows the current accepted message and branch references on every request. A background pass reclaims cached vectors with no eligible reference in that profile. Profile detail reports counts of distinct ready, pending and retrying inputs.
 
+## Searching prior work
+
+From a harness shell, the CLI supplies its current native thread identity when available. Search excludes matching sessions before computing candidates or coverage. Known member and device labels narrow that exclusion to matching source bindings, including copies. Other native IDs and other harnesses remain eligible. A plain terminal or an ambiguous caller searches the whole requested scope. Use `--include-current` to search the active conversation deliberately.
+
+Relevance ranks original work ahead of text with recorded origin `harness`, including instructions carried in user-role messages. Instruction text and ordinary work in a mixed exchange are scored separately, so an unrelated reply cannot borrow terms from an injected instruction. Keyword newest ordering retains chronological order. Use `--origin harness` to look up injected instructions directly. Origins, current thread and other filters bind the cursor. Original reads use their existing branch context.
+
 ## Retrieval modes
 
 | Mode | Behavior |

@@ -230,6 +230,12 @@ struct SearchArgs {
     /// Include the first hit's original exchange with two messages of context on its branch.
     #[arg(long)]
     open_first: bool,
+    /// Include the conversation that invoked this search.
+    #[arg(long)]
+    include_current: bool,
+    /// Search a recorded origin such as native_user, model, tool or harness.
+    #[arg(long)]
+    origin: Vec<Origin>,
     #[arg(long, conflicts_with = "unassigned")]
     project: Vec<Uuid>,
     #[arg(long)]
@@ -248,6 +254,30 @@ struct SearchArgs {
     include_tools: bool,
     #[arg(long)]
     tool_name: Option<String>,
+}
+
+fn current_search_context(config: &FileConfig, server: &str) -> Option<SearchContext> {
+    let mut candidates = [
+        (Harness::Codex, "CODEX_THREAD_ID"),
+        (Harness::Pi, "PI_SESSION_ID"),
+        (Harness::Claude, "CLAUDE_CODE_SESSION_ID"),
+    ]
+    .into_iter()
+    .filter_map(|(harness, key)| {
+        let id = std::env::var(key).ok()?;
+        (!id.trim().is_empty()).then_some((harness, id))
+    });
+    let (harness, id) = candidates.next()?;
+    // Nested harnesses can inherit a parent's ID. Guessing could hide another thread.
+    if candidates.next().is_some() {
+        return None;
+    }
+    Some(SearchContext {
+        current_harness: harness,
+        current_native_session_id: id,
+        current_member: config.members.get(server).cloned(),
+        current_device_label: config.device_label.clone(),
+    })
 }
 
 #[derive(Serialize)]
@@ -1113,27 +1143,36 @@ async fn run(args: &Cli) -> Result<()> {
             let config = load_config(args).await?;
             let client = client_for(args, &config)?;
             let (member, device_label) = search.provenance.resolve(&config, client.server())?;
+            let current = if search.include_current {
+                None
+            } else {
+                current_search_context(&config, client.server())
+            };
             let result = client
-                .search(&SearchRequest {
-                    query: search.query.clone(),
-                    mode: search.mode,
-                    sort: search.sort,
-                    limit: Some(search.limit),
-                    cursor: search.cursor.clone(),
-                    filters: SearchFilters {
-                        member,
-                        device_label,
-                        project_ids: search.project.clone(),
-                        unassigned: search.unassigned,
-                        harnesses: search.harness.clone(),
-                        roles: search.role.clone(),
-                        tags: search.tag.clone(),
-                        after: search.after,
-                        before: search.before,
-                        include_tools: search.include_tools,
-                        tool_name: search.tool_name.clone(),
+                .search_from(
+                    &SearchRequest {
+                        query: search.query.clone(),
+                        mode: search.mode,
+                        sort: search.sort,
+                        limit: Some(search.limit),
+                        cursor: search.cursor.clone(),
+                        filters: SearchFilters {
+                            member,
+                            device_label,
+                            project_ids: search.project.clone(),
+                            unassigned: search.unassigned,
+                            harnesses: search.harness.clone(),
+                            roles: search.role.clone(),
+                            origins: search.origin.clone(),
+                            tags: search.tag.clone(),
+                            after: search.after,
+                            before: search.before,
+                            include_tools: search.include_tools,
+                            tool_name: search.tool_name.clone(),
+                        },
                     },
-                })
+                    current.as_ref(),
+                )
                 .await?;
             let mut result = SearchOutput {
                 page: result,

@@ -33,6 +33,7 @@ fn team_filters_are_optional_and_handles_are_canonical() {
     use sessiondb_types::{MemberHandle, SearchFilters, SourceCreate};
     let filters = serde_json::to_value(SearchFilters::default()).unwrap();
     assert!(filters.get("member").is_none() && filters.get("device_label").is_none());
+    assert!(filters.get("origins").is_none());
     let mut source = json!({"harness":"pi","device_label":"desk","root":"/fixture/pi"});
     let old: SourceCreate = serde_json::from_value(source.clone()).unwrap();
     assert_eq!(serde_json::to_value(old).unwrap(), source);

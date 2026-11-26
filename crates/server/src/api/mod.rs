@@ -128,6 +128,7 @@ async fn info(State(state): State<Arc<AppState>>) -> Json<ServerInfo> {
             "getArtifact",
             "getArtifactContent",
             "searchMessages",
+            "searchThreadContext",
             "readAroundMessage",
             "setSourceMember",
             "listEmbeddingProfiles",
