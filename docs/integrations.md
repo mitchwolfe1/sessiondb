@@ -19,7 +19,7 @@ From an unpacked release or checkout, run the installer with Python 3 available.
 
 The default config directories are `~/.codex`, `~/.claude` and `~/.pi/agent`. Start a fresh session after installation. In Codex you can also invoke `$sessiondb` explicitly.
 
-The skill searches the team for shared procedures, a named member for personal decisions, and the local member/device for workstation setup. It opens an original on its branch and cites the message URL. For comparisons, the agent checks independent sessions and competing examples. [Bundled skill](../skills/sessiondb/SKILL.md)
+The skill searches the team for shared procedures, a named member for personal decisions, and the local member/device for workstation setup. It opens an original on its branch and cites the message URL. For deliverables, the skill checks earlier user requirements and corrections. It searches tool records when a rule may have appeared in material the agent read. For comparisons, the agent checks independent sessions and competing examples. [Bundled skill](../skills/sessiondb/SKILL.md)
 
 Rerun the installer to add a newly installed harness. It updates managed instructions and existing harness-specific skill copies. It backs up changed skill files and moves legacy `sessiondb-history` installations into `sessiondb-skill-backups/`. Client updates run the bundled installer automatically. [Update behavior](sync.md#client-updates)
 

@@ -18,7 +18,7 @@ When prior work could be useful, look it up with the configured SessionDB CLI. U
 
 Look for what the user previously asked to add, change, or avoid on comparable work. If the first search explains only how to do the job, search the user's own messages with `--role user` for those expectations. Before handing over the result, check it against the requirements that apply to the current task.
 
-When a rule may have appeared in an email, document, or command output that an agent read, repeat an inconclusive search with `--include-tools`. Read the original source and check which instructions apply now.
+When a rule may have appeared in an email, document, or command output that an agent read, retry an inconclusive search across roles with `--include-tools`. Read the original source and check which instructions apply now.
 
 ## Search and open originals
 
