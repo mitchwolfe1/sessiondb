@@ -14,12 +14,6 @@ When prior work could be useful, look it up with the configured SessionDB CLI. U
 - **This workstation.** For a local browser profile, connector or machine setup, start with `--local` (current member and device). A shared report workflow can use team history in a separate lookup. If local evidence is missing, inspect the current setup. Another person's settings require independent verification on this machine.
 - `sessiondb config show --json` shows the member and device for this connection. `sessiondb sources list` lists registered handles and devices. If the member or device cannot be established, say which scope is unknown.
 
-## Delivering work for review
-
-Look for what the user previously asked to add, change, or avoid on comparable work. If the first search explains only how to do the job, search the user's own messages with `--role user` for those expectations. Before handing over the result, check it against the requirements that apply to the current task.
-
-When a rule may have appeared in an email, document, or command output that an agent read, retry an inconclusive search across roles with `--include-tools`. Read the original source and check which instructions apply now.
-
 ## Search and open originals
 
 1. Run `sessiondb search --mode hybrid --open-first -- "question or distinctive terms"` with the scope flags before `--`. The page shows up to three hits and includes the first hit’s original exchange on its branch. Add `--json` for structured fields such as speaker origin or timestamps. Use `--mode keyword` for a literal or quoted phrase and `--mode keyword --sort newest` for recent activity. Filters include `--harness`, `--role`, `--after`, `--before`, `--project PROJECT_UUID` and `--include-tools`. Continue with the returned cursor and the same query and filters.
