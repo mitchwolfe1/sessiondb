@@ -1,4 +1,5 @@
 mod config;
+mod followup;
 mod privacy;
 mod service;
 mod state;
@@ -286,6 +287,8 @@ struct SearchOutput {
     page: SearchResponse,
     #[serde(skip_serializing_if = "Option::is_none")]
     first_context: Option<MessageContext>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    first_followup: Option<followup::Followup>,
 }
 
 #[derive(Args)]
@@ -1191,22 +1194,23 @@ async fn run(args: &Cli) -> Result<()> {
             let mut result = SearchOutput {
                 page: result,
                 first_context: None,
+                first_followup: None,
             };
             if search.open_first
                 && let Some(hit) = result.page.data.first()
             {
-                result.first_context = Some(
-                    client
-                        .read_around(
-                            hit.message_id,
-                            &AroundOptions {
-                                before: Some(2),
-                                after: Some(2),
-                                leaf_id: (hit.leaf_id != hit.message_id).then_some(hit.leaf_id),
-                            },
-                        )
-                        .await?,
-                );
+                let context = client
+                    .read_around(
+                        hit.message_id,
+                        &AroundOptions {
+                            before: Some(2),
+                            after: Some(2),
+                            leaf_id: (hit.leaf_id != hit.message_id).then_some(hit.leaf_id),
+                        },
+                    )
+                    .await?;
+                result.first_followup = Some(followup::for_hit(&client, hit, &context).await);
+                result.first_context = Some(context);
             }
             emit(args, &result, |out| {
                 for (index, hit) in result.page.data.iter().enumerate() {
@@ -1232,6 +1236,30 @@ async fn run(args: &Cli) -> Result<()> {
                     {
                         writeln!(out, "Original exchange")?;
                         show_context(out, context)?;
+                        match &result.first_followup {
+                            Some(followup::Followup::LaterUserReply {
+                                message_id,
+                                url,
+                                excerpt,
+                                truncated,
+                            }) => {
+                                writeln!(out, "Later user reply  {}", clean(url))?;
+                                if !context.data.iter().any(|m| m.id == *message_id) {
+                                    writeln!(out, "{}", clean(excerpt))?;
+                                    if *truncated {
+                                        writeln!(
+                                            out,
+                                            "[Continue with sessiondb messages content {message_id}]"
+                                        )?;
+                                    }
+                                }
+                            }
+                            Some(followup::Followup::Unknown) => writeln!(out, "Outcome unknown")?,
+                            Some(followup::Followup::Unavailable) => {
+                                writeln!(out, "Later user reply unavailable")?
+                            }
+                            None => {}
+                        }
                     } else {
                         writeln!(out, "{}", hit.show_command)?;
                     }

@@ -1868,6 +1868,10 @@ async fn search_indexes_full_exchange_text_and_only_the_selected_branch() {
         combined.as_object_mut().unwrap().remove("first_context"),
         Some(serde_json::to_value(&context).unwrap())
     );
+    assert_eq!(
+        combined.as_object_mut().unwrap().remove("first_followup"),
+        Some(json!({"status":"unknown"}))
+    );
     assert_eq!(combined, serde_json::to_value(&shared).unwrap());
     let opened_text = cli(&server, root.path(), &["search", "--open-first", "amber"]).await;
     assert!(opened_text.status.success());
@@ -1890,6 +1894,7 @@ async fn search_indexes_full_exchange_text_and_only_the_selected_branch() {
     let empty: Value = serde_json::from_slice(&empty.stdout).unwrap();
     assert_eq!(empty["data"], json!([]));
     assert!(empty.get("first_context").is_none());
+    assert!(empty.get("first_followup").is_none());
 
     let id = page.data[2].id.to_string();
     let descendant = page.data[3].id.to_string();
@@ -1975,6 +1980,7 @@ async fn search_indexes_full_exchange_text_and_only_the_selected_branch() {
     assert!(plain_page.status.success());
     let plain_page: Value = serde_json::from_slice(&plain_page.stdout).unwrap();
     assert!(plain_page.get("first_context").is_none());
+    assert!(plain_page.get("first_followup").is_none());
     let page_with_original = cli(
         &server,
         root.path(),
@@ -1997,6 +2003,129 @@ async fn search_indexes_full_exchange_text_and_only_the_selected_branch() {
         .collect();
     assert_eq!(ids.len(), 5);
     verify_opened_answer(&server, &client, root.path(), source.id).await;
+    verify_later_replies(&server, &client, root.path(), source.id).await;
+}
+
+async fn verify_later_replies(server: &Server, api: &Client, root: &std::path::Path, source: Uuid) {
+    let mut records = vec![
+        json!({"type":"session","version":3,"id":"followup-branches",
+                                  "timestamp":"2026-01-01T00:00:00Z"}),
+    ];
+    for (id, parent, role, text) in [
+        ("question", None, "user", "Export the ochreledger."),
+        (
+            "step1",
+            Some("question"),
+            "assistant",
+            "I found the worksheet.",
+        ),
+        (
+            "step2",
+            Some("step1"),
+            "assistant",
+            "I checked the column names.",
+        ),
+        (
+            "step3",
+            Some("step2"),
+            "assistant",
+            "I am writing the totals.",
+        ),
+        (
+            "delivery",
+            Some("step3"),
+            "assistant",
+            "Published the spreadsheet with the totals.",
+        ),
+        (
+            "feedback",
+            Some("delivery"),
+            "user",
+            "The spreadsheet is still missing the totals.",
+        ),
+        (
+            "elsewhere",
+            Some("feedback"),
+            "assistant",
+            "Starting another task.",
+        ),
+        ("later", Some("elsewhere"), "user", "That worked."),
+        ("fork", None, "user", "Export the violetfolio."),
+        (
+            "forkend",
+            Some("fork"),
+            "assistant",
+            "Published the spreadsheet.",
+        ),
+        ("one", Some("forkend"), "user", "That worked."),
+        (
+            "two",
+            Some("forkend"),
+            "user",
+            "The spreadsheet is still broken.",
+        ),
+        ("other", None, "user", "Export the bronzepacket."),
+        (
+            "otherend",
+            Some("other"),
+            "assistant",
+            "Published the spreadsheet.",
+        ),
+        ("new", Some("otherend"), "user", "Is it raining in Lisbon?"),
+    ] {
+        records.push(
+            json!({"type":"message","id":id,"parentId":parent,"message":{
+            "role":role,"content":[{"type":"text","text":text}]}}),
+        );
+    }
+    let bytes = records
+        .iter()
+        .map(|r| format!("{r}\n"))
+        .collect::<String>()
+        .into_bytes();
+    let uploaded = ingest(api, source, "followup.jsonl", bytes, None).await;
+    let messages = api
+        .messages(uploaded.session_ids[0], &MessageFilter::default())
+        .await
+        .unwrap();
+    let id = messages.data[5].id;
+    for (query, expected) in [
+        ("ochreledger", "later_user_reply"),
+        ("violetfolio", "unknown"),
+        ("bronzepacket", "unknown"),
+    ] {
+        let result = cli(server, root, &["search", "--open-first", "--json", query]).await;
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let page: Value = serde_json::from_slice(&result.stdout).unwrap();
+        let followup = &page["first_followup"];
+        assert_eq!(followup["status"], expected);
+        if expected == "later_user_reply" {
+            assert_eq!(followup["message_id"], id.to_string());
+            assert_eq!(
+                followup["excerpt"],
+                "The spreadsheet is still missing the totals."
+            );
+            assert_eq!(followup["url"], format!("{}/v1/messages/{id}", server.url));
+            assert!(
+                !page["first_context"]["data"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|m| m["id"] == id.to_string())
+            );
+        }
+    }
+    let result = cli(server, root, &["search", "--open-first", "ochreledger"]).await;
+    let output = String::from_utf8(result.stdout).unwrap();
+    assert!(output.contains(&format!(
+        "Later user reply  {}/v1/messages/{id}",
+        server.url
+    )));
+    assert!(output.contains("The spreadsheet is still missing the totals."));
 }
 
 async fn verify_opened_answer(

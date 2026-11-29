@@ -15,6 +15,10 @@ An exchange includes a user request and its replies on one branch. Standalone me
 
 A page defaults to three original messages. Each hit carries an excerpt of up to 480 characters, the message URL, block index, branch, timestamp and collecting source. `--open-first` opens the first original. Another hit’s `show_command` opens it on its own branch. Use the cursor for more results. [CLI context options](cli.md#everyday-use)
 
+For `--open-first`, the CLI checks for an immediate, unambiguous recorded user reply after the selected exchange’s final assistant message. If the reply is outside the ordinary context window, the CLI uses one additional branch-context read at the exchange endpoint. It looks for a direct reaction or a correction referring to the preceding work, using conservative English wording cues. A reply from a different branch, an injected instruction, a new topic or unclear wording leaves the outcome unknown.
+
+The text output links the later reply. JSON includes `first_followup.status` as `later_user_reply`, `unknown` or `unavailable` for a failed optional read. A linked reply carries its message ID, original URL, a verbatim excerpt of up to 400 characters, and a truncation flag. It is evidence to interpret in context. Success and failure judgments remain with the reader.
+
 ## Searching prior work
 
 Search across the team for shared procedures. Use `--member HANDLE` or `--mine` for a person's work and `--local` for the current member and device. `--device LABEL` selects an exact device. Member, device, project, harness, tag, tool, role, origin and time filters apply before scoring and coverage.
