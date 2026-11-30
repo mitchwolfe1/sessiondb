@@ -20,6 +20,10 @@ When prior work could be useful, look it up with the configured SessionDB CLI. U
 2. Check the original against the task. For another hit, follow its `show_command`, which supplies `--leaf` when needed. Use `-B` and `-A` to inspect earlier context or later corrections. Expand truncated originals with `sessiondb messages content MESSAGE_ID`. On older clients, omit `--open-first` and open the relevant hit with its `show_command`.
 3. Cite the message URL. Check the member, device, speaker, origin, date and branch. Use the project IDs and recorded cwd to assess applicability. For independent evidence, compare the source, harness and `native_session_id` from `sessiondb sessions show SESSION_ID --json` with the current conversation. Skip self-matches, repeated prompts and quoted recaps.
 
+## Resolve conflicting sources before acting
+
+When two sources disagree about a detail you’re about to act on, check who supplied each claim and who had authority to decide it. If one source says the decision changed, look for the underlying approval or communication. Several records repeating one claim may all come from the same source. If a previous attempt was rejected, revisit its disputed choices and check what the feedback actually establishes. Before acting, briefly state which evidence determined your choice.
+
 ## Preferences and cross-session questions
 
 Run separate SessionDB searches for a practice and for a competing choice, accepted exception or later correction. Use concrete decisions as search terms. Start with `--role user` for personal statements. Open the original exchanges from independent sessions and inspect how each decision ended. An assistant suggestion, a harness instruction or a question about someone's preferences provides different evidence from the user's own decision.
