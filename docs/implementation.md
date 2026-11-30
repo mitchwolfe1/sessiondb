@@ -14,7 +14,7 @@
 | Distribution | Native client archives, checksums and sync-time updates for the binary, skill and managed harness instructions. [Release procedure](development.md#release-the-client) |
 | Operations | Forward migrations, readiness checks, request IDs and optional aggregate metrics. [Operations](operations.md) |
 
-**Release availability.** The [v0.3.0 release](https://github.com/mitchwolfe1/sessiondb/releases/tag/v0.3.0) includes the Linux x86-64 client. The v0.4.0 client in this checkout adds directory exclusions and private sessions. The updated server supports active-thread exclusion, ranking by message origin and readable previews of long answers. [Local privacy](sync.md#local-privacy) · [Prior-work search](search-and-embeddings.md#searching-prior-work)
+**Release availability.** The v0.4.0 release includes the Linux x86-64 client with directory exclusions and private sessions. The updated server supports active-thread exclusion, ranking by message origin and readable previews of long answers. [v0.4.0 downloads](https://github.com/mitchwolfe1/sessiondb/releases/tag/v0.4.0) · [Local privacy](sync.md#local-privacy) · [Prior-work search](search-and-embeddings.md#searching-prior-work)
 
 ## Planned
 
