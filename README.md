@@ -21,6 +21,20 @@ Search spans the team. Use `--member ada` for one teammate, `--mine` for your wo
 
 ## Sync and query sessions
 
-Connecting lets you search immediately. Starting sync shares existing and future sessions from the native stores you select. Everyone with the instance key can read uploaded originals. [Team setup](docs/cli.md#set-up-a-teammate) · [Local privacy](docs/sync.md#local-privacy)
+Connecting lets you search immediately. Starting sync shares existing and future sessions from the native stores you select. Everyone with the instance key can read uploaded originals. [Team setup](docs/cli.md#set-up-a-teammate)
 
 The CLI, Rust SDK and HTTP API also let you browse sessions, read messages and export original files. A self-hosted server uses PostgreSQL and S3-compatible storage. [API reference](docs/api.md) · [Run a server](docs/development.md#local-services) · [Documentation](docs/README.md) · [Contributing](CONTRIBUTING.md)
+
+### Exclude directories or start a private session
+
+With client v0.4.0 or later, set directory exclusions **before your first sync**. SessionDB skips existing and future sessions launched in those directories or their subdirectories. The team can still read transcripts uploaded before you set an exclusion.
+
+```sh
+sessiondb sync exclude ~/personal ~/work/confidential
+```
+
+To keep one conversation private in any directory, launch the harness with `sessiondb private`. It writes the transcript to a separate local store that sync skips. Use `claude` or `pi` in place of `codex` for those harnesses. [Local privacy](docs/sync.md#local-privacy)
+
+```sh
+sessiondb private -- codex
+```
