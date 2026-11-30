@@ -19,7 +19,7 @@ From an unpacked release or checkout, run the installer with Python 3 available.
 
 The default config directories are `~/.codex`, `~/.claude` and `~/.pi/agent`. Start a fresh session after installation. In Codex you can also invoke `$sessiondb` explicitly.
 
-The startup prompt suggests a focused history search when a request assumes background the agent would have to reconstruct. For an unfamiliar name or piece of jargon that may be specific to the user's work, it suggests searching for the user's wording before exploring other projects. The agent verifies facts that may have changed against a current source.
+The startup prompt suggests a focused history search when a request assumes background the agent would have to reconstruct. For an unfamiliar name or piece of jargon that may be specific to the user's work, the agent runs `sessiondb search` with the name or phrase from the request before exploring other projects. The agent verifies facts that may have changed against a current source.
 
 The skill searches the team for shared procedures, a named member for personal decisions, and the local member/device for workstation setup. It opens an original on its branch and cites the message URL. For comparisons, the agent checks independent sessions and competing examples. [Bundled skill](../skills/sessiondb/SKILL.md)
 
