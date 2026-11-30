@@ -16,6 +16,8 @@ Run the [development checks](docs/development.md#checks), including the Docker s
 
 Use one [Conventional Commit](https://www.conventionalcommits.org/en/v1.0.0/) per coherent change, such as `feat(sync): collect updates to existing sessions`. Mark breaking changes with `!` or a `BREAKING CHANGE:` footer. In the pull request, identify the requirement, acceptance case and checks run.
 
+When an evaluation exposes a limitation or a retest changes an existing finding, update [Known limitations](docs/known-limitations.md) with the observed behavior and the run or test that demonstrates it.
+
 ## Releases
 
 Use Semantic Versioning for released crates and binaries. The `/v1` HTTP namespace has a separate compatibility policy. Publish verified client archives and checksums with upgrade and rollback instructions. Include migrations for server changes. Project licensing is undecided. [Manual client release procedure](docs/development.md#release-the-client)

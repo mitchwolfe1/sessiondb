@@ -5,6 +5,7 @@
 | Join a team and search its history | [Set up a teammate](cli.md#set-up-a-teammate) · [CLI examples](cli.md#everyday-use) |
 | Choose what to share | [Sources and sync](sync.md) · [Private sessions](sync.md#local-privacy) · [Shared access](access-control.md) |
 | Find earlier work | [Search and embeddings](search-and-embeddings.md) · [Agent integration](integrations.md#on-demand-agent-lookup) |
+| Understand why an agent missed or misused earlier work | [Known limitations](known-limitations.md) |
 | Run or upgrade a server | [Build and run](development.md) · [Operations](operations.md) · [API keys](authentication.md) |
 | Build a client | [HTTP API](api.md) · [OpenAPI](openapi.yaml) · [Examples](examples/README.md) · [Rust SDK](cli.md#rust-client-crate) |
 | Interpret a transcript | [Data model](data-model.md) · [Content blocks](normalized-content.md) · [Harness adapters](harness-adapters.md) · [Project labels](project-associations.md) |
