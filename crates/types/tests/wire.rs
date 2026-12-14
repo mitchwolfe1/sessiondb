@@ -44,3 +44,23 @@ fn team_filters_are_optional_and_handles_are_canonical() {
         assert!(invalid.parse::<MemberHandle>().is_err());
     }
 }
+
+#[test]
+fn harnesses_round_trip_through_json_and_strings() {
+    use sessiondb_types::Harness;
+    for (variant, wire) in [
+        (Harness::Codex, "codex"),
+        (Harness::Claude, "claude"),
+        (Harness::Pi, "pi"),
+        (Harness::Antigravity, "antigravity"),
+    ] {
+        assert_eq!(variant.as_str(), wire);
+        assert_eq!(variant.to_string(), wire);
+        assert_eq!(wire.parse::<Harness>().unwrap(), variant);
+        assert_eq!(serde_json::to_value(variant).unwrap(), json!(wire));
+        assert_eq!(
+            serde_json::from_value::<Harness>(json!(wire)).unwrap(),
+            variant
+        );
+    }
+}

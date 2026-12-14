@@ -827,6 +827,32 @@ async fn authenticated_sync_storage_and_recovery() {
         .unwrap();
     assert_eq!(fork.data.len(), 1);
     assert_eq!(fork.branch_choices, [messages[1].id, messages[2].id]);
+    let antigravity = source(&owner, Harness::Antigravity, "antigravity").await;
+    let imported = ingest(
+        &owner,
+        antigravity.id,
+        "a0000000-0000-4000-8000-000000000001/.system_generated/logs/transcript_full.jsonl",
+        fixture("antigravity/tools-compaction.jsonl"),
+        None,
+    )
+    .await;
+    let agy_session = owner
+        .sessions(&SessionFilter {
+            harness: Some(Harness::Antigravity),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .data
+        .remove(0);
+    assert_eq!(imported.session_ids, vec![agy_session.id]);
+    assert_eq!(agy_session.title, "Check the retry policy.");
+    assert_eq!(agy_session.message_count, 5);
+    assert_eq!(
+        agy_session.native_session_id,
+        "a0000000-0000-4000-8000-000000000001"
+    );
+    peer.session(agy_session.id).await.unwrap();
     let path = owner
         .read_around(
             messages[0].id,

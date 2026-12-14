@@ -1,6 +1,6 @@
 # Product specification
 
-SessionDB syncs native Codex, Claude Code and Pi transcripts to a shared database. Agents can find prior work on demand, read an exchange on its original branch and cite the message that supports their answer. People and applications use the same CLI, HTTP API and Rust SDK. [Team setup](cli.md#set-up-a-teammate) · [Implementation status](implementation.md)
+SessionDB syncs native Codex, Claude Code, Pi and Antigravity transcripts to a shared database. Agents can find prior work on demand, read an exchange on its original branch and cite the message that supports their answer. People and applications use the same CLI, HTTP API and Rust SDK. [Team setup](cli.md#set-up-a-teammate) · [Implementation status](implementation.md)
 
 ## V1 scope
 

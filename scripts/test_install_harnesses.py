@@ -68,6 +68,40 @@ class HarnessInstallTest(unittest.TestCase):
         self.assertFalse((self.home / ".codex").exists())
         self.assertFalse((self.home / ".claude").exists())
 
+    def test_antigravity_detection_global_rules_and_existing_gemini_md(self):
+        command = self.bin / "agy"
+        command.write_text("#!/bin/sh\nexit 0\n")
+        command.chmod(0o755)
+        preview = self.install("--dry-run").stdout
+        self.assertIn("Detected: Antigravity\n", preview)
+        self.assertIn(str(self.home / ".gemini/config/AGENTS.md"), preview)
+        self.assertEqual(list(self.home.iterdir()), [])
+        self.install()
+        guide = self.home / ".gemini/config/AGENTS.md"
+        self.assertIn(START, guide.read_bytes())
+        self.assertEqual((self.home / ".agents" / SKILL).read_bytes(), BUNDLED)
+        self.assertIn("already up to date", self.install().stdout)
+
+        # Existing ~/.gemini/GEMINI.md is updated in place when no config/AGENTS.md exists.
+        guide.unlink()
+        gemini_md = self.home / ".gemini/GEMINI.md"
+        gemini_md.write_bytes(b"Existing Gemini rules\n")
+        self.install()
+        self.assertFalse(guide.exists())
+        self.assertTrue(gemini_md.read_bytes().startswith(b"Existing Gemini rules\n"))
+        self.assertIn(START, gemini_md.read_bytes())
+
+    def test_antigravity_from_app_data_dir_and_native_skill(self):
+        agy = self.home / ".gemini/antigravity-cli"
+        agy.mkdir(parents=True)
+        native = self.home / ".gemini/config" / SKILL
+        native.parent.mkdir(parents=True)
+        native.write_bytes(b"Old native Antigravity skill")
+        self.assertIn("Detected: Antigravity\n", self.install().stdout)
+        self.assertEqual(native.read_bytes(), BUNDLED)
+        self.assertIn(START, (self.home / ".gemini/config/AGENTS.md").read_bytes())
+        self.assertFalse((self.home / ".agents").exists())
+
     def test_shared_skill_overrides_symlinks_and_repeat_install(self):
         codex = self.home / "custom codex"
         pi = self.home / "custom pi"

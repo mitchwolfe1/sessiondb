@@ -37,6 +37,14 @@ fn words(text: &str) -> Vec<String> {
 fn visible_text(text: &str) -> &str {
     let text = text.trim();
     // Some native transcripts wrap the recorded user's visible text.
+    if let Some(body) = text
+        .strip_prefix("<USER_REQUEST>")
+        .and_then(|s| s.split_once("</USER_REQUEST>"))
+        .map(|(body, _)| body.trim())
+        .filter(|body| !body.is_empty())
+    {
+        return body;
+    }
     text.strip_prefix("<message ")
         .and_then(|s| s.split_once('>'))
         .and_then(|(_, s)| s.strip_suffix("</message>"))
@@ -215,6 +223,12 @@ mod tests {
         let body = "Looks good. The spreadsheet header is still missing.";
         assert_eq!(
             visible_text(&format!("<message author=\"user\">\n{body}\n</message>")),
+            body
+        );
+        assert_eq!(
+            visible_text(&format!(
+                "<USER_REQUEST>\n{body}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nlocal time\n</ADDITIONAL_METADATA>"
+            )),
             body
         );
         assert!(relates(body, "I updated the spreadsheet header."));

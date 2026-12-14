@@ -4,6 +4,7 @@ use super::{
 };
 use serde_json::{Value, json};
 use sessiondb_types::{ListOptions, SourceFile};
+use sqlx::{Connection, sqlite::SqliteConnectOptions};
 use std::{fs, path::Path, process::Stdio, time::Duration};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use uuid::Uuid;
@@ -62,6 +63,26 @@ async fn excludes_launch_directories_on_backfill_live_edits_and_saved_retries() 
         .await;
         sources.push(response[0]["id"].as_str().unwrap().parse::<Uuid>().unwrap());
     }
+    let agy_app = root.join("antigravity-app");
+    let agy_brain = agy_app.join("brain");
+    fs::create_dir_all(&agy_brain).unwrap();
+    let agy_source: Uuid = run(
+        &server,
+        root,
+        &[
+            "sources",
+            "add",
+            "--harness",
+            "antigravity",
+            "--root",
+            agy_brain.to_str().unwrap(),
+        ],
+    )
+    .await[0]["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
     let store = root.join("codex");
     let old = codex("/personal", "already shared");
     fs::write(store.join("old.jsonl"), &old).unwrap();
@@ -169,9 +190,52 @@ async fn excludes_launch_directories_on_backfill_live_edits_and_saved_retries() 
     }
     let claude = root.join("claude/later.jsonl");
     fs::write(&claude, format!("{}\n",json!({"type":"file-history-snapshot","messageId":"snapshot","snapshot":{},"isSnapshotUpdate":false}))).unwrap();
+    // Antigravity resolves launch directories from sibling conversation_summaries.db
+    // and collects only transcript_full.jsonl, ignoring compact logs and chunks.
+    let agy_bytes = fixture("antigravity/tools-compaction.jsonl");
+    for conv in ["agy-public", "agy-hidden", "agy-later"] {
+        let logs = agy_brain.join(conv).join(".system_generated/logs");
+        fs::create_dir_all(logs.join("chunks/transcript_full")).unwrap();
+        fs::write(logs.join("transcript_full.jsonl"), &agy_bytes).unwrap();
+        fs::write(logs.join("transcript.jsonl"), &agy_bytes).unwrap();
+        fs::write(
+            logs.join("chunks/transcript_full/00000000.jsonl"),
+            &agy_bytes,
+        )
+        .unwrap();
+    }
+    let agy_db = agy_app.join("conversation_summaries.db");
+    let mut agy_conn = sqlx::SqliteConnection::connect_with(
+        &SqliteConnectOptions::new()
+            .filename(&agy_db)
+            .create_if_missing(true),
+    )
+    .await
+    .unwrap();
+    sqlx::query(
+        "CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, workspace_uris text NOT NULL)",
+    )
+    .execute(&mut agy_conn)
+    .await
+    .unwrap();
+    for (id, uris) in [
+        ("agy-public", r#"["file:///personal-work"]"#),
+        ("agy-hidden", r#"["file:///personal/deep"]"#),
+    ] {
+        sqlx::query(
+            "INSERT INTO conversation_summaries(conversation_id, workspace_uris) VALUES(?, ?)",
+        )
+        .bind(id)
+        .bind(uris)
+        .execute(&mut agy_conn)
+        .await
+        .unwrap();
+    }
     let result = run(&server, root, &["sync"]).await;
     assert_eq!(result["sources"][0]["withheld_pending_files"], 2);
     assert_eq!(result["sources"][1]["unknown_launch_directory_files"], 1);
+    assert_eq!(result["sources"][3]["excluded_files"], 1);
+    assert_eq!(result["sources"][3]["unknown_launch_directory_files"], 1);
     assert_eq!(
         run(&server, root, &["sync", "status"]).await["pending_files"],
         1
@@ -220,6 +284,21 @@ async fn excludes_launch_directories_on_backfill_live_edits_and_saved_retries() 
             ["public.jsonl"]
         );
     }
+    assert_eq!(
+        files(agy_source)
+            .await
+            .iter()
+            .map(|f: &SourceFile| f.path.as_str())
+            .collect::<Vec<_>>(),
+        ["agy-public/.system_generated/logs/transcript_full.jsonl"]
+    );
+    sqlx::query("INSERT INTO conversation_summaries(conversation_id, workspace_uris) VALUES(?, ?)")
+        .bind("agy-later")
+        .bind(r#"["file:///work"]"#)
+        .execute(&mut agy_conn)
+        .await
+        .unwrap();
+    agy_conn.close().await.unwrap();
     fs::write(
         &claude,
         String::from_utf8(fixture("claude/fragments-tools.jsonl"))
@@ -249,6 +328,19 @@ async fn excludes_launch_directories_on_backfill_live_edits_and_saved_retries() 
             .await
             .iter()
             .all(|f| f.path != "hidden.jsonl")
+    );
+    let mut agy_paths: Vec<_> = files(agy_source)
+        .await
+        .into_iter()
+        .map(|f| f.path)
+        .collect();
+    agy_paths.sort();
+    assert_eq!(
+        agy_paths,
+        [
+            "agy-later/.system_generated/logs/transcript_full.jsonl",
+            "agy-public/.system_generated/logs/transcript_full.jsonl",
+        ]
     );
 
     // The same running watcher must backfill a previously skipped file when
@@ -299,5 +391,11 @@ async fn excludes_launch_directories_on_backfill_live_edits_and_saved_retries() 
             .await
             .iter()
             .any(|f| f.path == "hidden.jsonl")
+    );
+    assert!(
+        files(agy_source)
+            .await
+            .iter()
+            .any(|f| f.path == "agy-hidden/.system_generated/logs/transcript_full.jsonl")
     );
 }

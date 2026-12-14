@@ -118,7 +118,10 @@
           "type": "string"
         },
         "recorded_cwd": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "project_ids": {
           "type": "array",

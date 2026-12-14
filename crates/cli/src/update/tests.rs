@@ -88,6 +88,7 @@ set -eu
 scripts=$(dirname "$0")
 export HOME=$(cd "$scripts/../../.." && pwd)/home
 export PATH=/usr/bin:/bin CODEX_HOME="$HOME/.codex" CLAUDE_CONFIG_DIR="$HOME/.claude" PI_CODING_AGENT_DIR="$HOME/.pi/agent"
+unset ANTIGRAVITY_APP_DATA_DIR
 exec "$scripts/installer.py"
 "#;
         let mut tar = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
@@ -161,7 +162,13 @@ async fn retries_verification_and_setup_then_refreshes_detected_harnesses() {
     let f = Fixture::new().await;
     let original = fs::read(&f.updater.executable).unwrap();
     let home = f.root.path().join("home");
-    for dir in [".codex", ".claude", ".pi/agent", ".agents/skills/sessiondb"] {
+    for dir in [
+        ".codex",
+        ".claude",
+        ".pi/agent",
+        ".gemini/antigravity-cli",
+        ".agents/skills/sessiondb",
+    ] {
         fs::create_dir_all(home.join(dir)).unwrap();
     }
     let shared = home.join(".agents/skills/sessiondb/SKILL.md");
@@ -226,6 +233,7 @@ async fn retries_verification_and_setup_then_refreshes_detected_harnesses() {
         ".codex/AGENTS.md",
         ".claude/CLAUDE.md",
         ".pi/agent/AGENTS.md",
+        ".gemini/config/AGENTS.md",
     ] {
         assert!(
             fs::read_to_string(home.join(path))

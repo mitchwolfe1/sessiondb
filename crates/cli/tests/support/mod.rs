@@ -361,6 +361,8 @@ pub fn cli_with_saved_server(server: &Server, root: &Path) -> tokio::process::Co
         .env_remove("CODEX_THREAD_ID")
         .env_remove("PI_SESSION_ID")
         .env_remove("CLAUDE_CODE_SESSION_ID")
+        .env_remove("ANTIGRAVITY_CONVERSATION_ID")
+        .env_remove("ANTIGRAVITY_APP_DATA_DIR")
         .env_remove("SESSIONDB_URL")
         .env("SESSIONDB_API_KEY", &server.api_key);
     command.kill_on_drop(true);

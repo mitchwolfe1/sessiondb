@@ -1222,6 +1222,7 @@ components:
       - codex
       - claude
       - pi
+      - antigravity
     MemberHandle:
       type: string
       pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$'

@@ -160,6 +160,47 @@
         "native/codex/precision.jsonl": "2026/11/16/rollout-2026-11-16T12-00-00-c0000000-0000-4000-8000-000000000006.jsonl"
       },
       "notes": "Synthetic bounded native compatibility: supported function calls and JSON results preserve integers beyond u64 exactly."
+    },
+    {
+      "id": "antigravity-tools-compaction",
+      "harness": "antigravity",
+      "native_version": "Antigravity CLI transcript_full.jsonl",
+      "inputs": [
+        "native/antigravity/tools-compaction.jsonl"
+      ],
+      "expected": "expected/antigravity-tools-compaction.json",
+      "native_paths": {
+        "native/antigravity/tools-compaction.jsonl": "a0000000-0000-4000-8000-000000000001/.system_generated/logs/transcript_full.jsonl"
+      },
+      "notes": "Antigravity full transcript with thinking, usage, generic and built-in tool steps, non-zero exit code, and compaction checkpoint."
+    },
+    {
+      "id": "antigravity-subagent",
+      "harness": "antigravity",
+      "native_version": "Antigravity CLI transcript_full.jsonl",
+      "inputs": [
+        "native/antigravity/subagent/parent.jsonl",
+        "native/antigravity/subagent/child.jsonl"
+      ],
+      "expected": "expected/antigravity-subagent.json",
+      "native_paths": {
+        "native/antigravity/subagent/parent.jsonl": "a0000000-0000-4000-8000-000000000002/.system_generated/logs/transcript_full.jsonl",
+        "native/antigravity/subagent/child.jsonl": "a0000000-0000-4000-8000-000000000003/.system_generated/logs/transcript_full.jsonl"
+      },
+      "notes": "Subagent transcript has its own conversation directory and links to the parent through its harness-origin system message."
+    },
+    {
+      "id": "antigravity-truncated-rejected",
+      "harness": "antigravity",
+      "native_version": "Antigravity CLI transcript.jsonl (compact)",
+      "inputs": [
+        "native/antigravity/truncated-rejected.jsonl"
+      ],
+      "expected": "expected/antigravity-truncated-rejected.json",
+      "native_paths": {
+        "native/antigravity/truncated-rejected.jsonl": "a0000000-0000-4000-8000-000000000004/.system_generated/logs/transcript_full.jsonl"
+      },
+      "notes": "Reject truncated compact records before storage; only lossless full transcripts are accepted."
     }
   ]
 }

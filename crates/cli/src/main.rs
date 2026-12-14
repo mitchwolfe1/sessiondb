@@ -262,6 +262,7 @@ fn current_search_context(config: &FileConfig, server: &str) -> Option<SearchCon
         (Harness::Codex, "CODEX_THREAD_ID"),
         (Harness::Pi, "PI_SESSION_ID"),
         (Harness::Claude, "CLAUDE_CODE_SESSION_ID"),
+        (Harness::Antigravity, "ANTIGRAVITY_CONVERSATION_ID"),
     ]
     .into_iter()
     .filter_map(|(harness, key)| {

@@ -194,13 +194,42 @@ pub(super) async fn verify(server: &Server, api: &Client, root: &Path, profile: 
     )
     .await
     .session_ids[0];
+    let antigravity = source(api, Harness::Antigravity, DEVICE).await;
+    let agy_data = format!(
+        "{}\n",
+        json!({
+            "step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+            "status": "DONE", "created_at": "2026-11-16T12:00:00Z",
+            "content": "<USER_REQUEST>\nscopemarker Antigravity\n</USER_REQUEST>"
+        })
+    );
+    let agy_live = ingest(
+        api,
+        antigravity.id,
+        &format!("{CURRENT}/.system_generated/logs/transcript_full.jsonl"),
+        agy_data.into_bytes(),
+        None,
+    )
+    .await
+    .session_ids[0];
     // Normal CLI invocations, including nested harnesses and deliberate audits.
     for (vars, flags, hidden) in [
         (vec!["CODEX_THREAD_ID"], vec![], Some(live)),
         (vec!["PI_SESSION_ID"], vec![], Some(other_harness)),
         (vec!["CLAUDE_CODE_SESSION_ID"], vec![], Some(claude_live)),
+        (vec!["ANTIGRAVITY_CONVERSATION_ID"], vec![], Some(agy_live)),
         (vec!["PI_SESSION_ID", "CODEX_THREAD_ID"], vec![], None),
+        (
+            vec!["ANTIGRAVITY_CONVERSATION_ID", "CODEX_THREAD_ID"],
+            vec![],
+            None,
+        ),
         (vec!["CODEX_THREAD_ID"], vec!["--include-current"], None),
+        (
+            vec!["ANTIGRAVITY_CONVERSATION_ID"],
+            vec!["--include-current"],
+            None,
+        ),
         (vec![], vec![], None),
     ] {
         let mut cmd = cli_command(
@@ -231,7 +260,8 @@ pub(super) async fn verify(server: &Server, api: &Client, root: &Path, profile: 
             .iter()
             .map(|h| h.session_id)
             .collect::<HashSet<_>>();
-        let mut expected = HashSet::from([prior, injected, other_harness, claude_live, live]);
+        let mut expected =
+            HashSet::from([prior, injected, other_harness, claude_live, agy_live, live]);
         if let Some(id) = hidden {
             expected.remove(&id);
         }

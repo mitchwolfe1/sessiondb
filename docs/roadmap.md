@@ -4,7 +4,7 @@
 
 ## Storage and sync
 
-The first build stores, reads and exports native sessions through one authenticated API. Codex, Claude Code and Pi adapters support backfill, appends, rewrites, branches and subagents. Workstations handle pending snapshots and recovery through polling and login services. Deployed catalog changes use forward migrations. [First build](first-build.md) · [Shared access](decisions/0013-instance-api-key.md) · [Upload contract](decisions/0014-sessions-and-synchronous-files.md)
+The first build stores, reads and exports native sessions through one authenticated API. Codex, Claude Code, Pi and Antigravity adapters support backfill, appends, rewrites, branches and subagents. Workstations handle pending snapshots and recovery through polling and login services. Deployed catalog changes use forward migrations. [First build](first-build.md) · [Shared access](decisions/0013-instance-api-key.md) · [Upload contract](decisions/0014-sessions-and-synchronous-files.md)
 
 ## Session search
 
@@ -32,7 +32,7 @@ These cases define the delivery target. Cases marked **planned** depend on a fea
 
 | ID | Scenario | Required result |
 | --- | --- | --- |
-| A01 | Sync all three harnesses | Codex, Claude Code and Pi sessions are readable through the CLI and API. |
+| A01 | Sync all supported harnesses | Codex, Claude Code, Pi and Antigravity sessions are readable through the CLI and API. |
 | A02 | Two clients share the instance key | Both see the same sessions, counts, artifacts and exports. |
 | A03 | Retry after a lost response | Identical bytes yield the current receipt with `unchanged: true`, even with the earlier version token. |
 | A04 | Network outage and client restart | Local originals survive and pending snapshots recover without duplicate acceptance. |

@@ -30,5 +30,6 @@ Each record preserves the rationale at the time of the decision. Later records i
 | [0024 Team history](0024-team-history.md) | Accepted | Member and device attribution in one shared archive. |
 | [0025 Local sync exclusions](0025-local-sync-exclusions.md) | Accepted | Workstation directory exclusions and private harness stores. |
 | [0026 Search prior work](0026-search-prior-work.md) | Accepted | Active-thread exclusion and relevance ordering by recorded origin. |
+| [0027 Antigravity harness](0027-antigravity-harness.md) | Accepted | Native Antigravity collection, strict normalization, launch-directory exclusion and harness setup. |
 
 Record a changed decision in a new, linked ADR.

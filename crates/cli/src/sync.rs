@@ -185,8 +185,22 @@ pub async fn source(
             .iter()
             .flat_map(privacy::ExcludedDirectory::roots),
     )?);
+    let root = PathBuf::from(&source.root);
+    let antigravity_workspaces = Arc::new(
+        if source.harness == Harness::Antigravity && rules.active() {
+            privacy::load_antigravity_workspaces(&root).await
+        } else {
+            HashMap::new()
+        },
+    );
     let pending = state.pending(source.id).await?;
-    let (eligible, mut withheld) = classify_pending(pending, source.harness, rules.clone()).await?;
+    let (eligible, mut withheld) = classify_pending(
+        pending,
+        source.harness,
+        rules.clone(),
+        antigravity_workspaces.clone(),
+    )
+    .await?;
     report.withheld_pending_files = withheld.len();
     // Resolve eligible saved snapshots before later local bytes can replace them.
     resume(
@@ -217,7 +231,6 @@ pub async fn source(
         }
         files
     };
-    let root = PathBuf::from(&source.root);
     let source_id = source.id;
     let pending_root = state.directory.join("pending");
     let attempted_failures = report
@@ -229,6 +242,7 @@ pub async fn source(
     let index = ScanIndex {
         harness: source.harness,
         rules,
+        antigravity_workspaces,
         remote,
         attempted_failures,
         max_bytes: info.limits.max_file_bytes,
@@ -280,6 +294,7 @@ async fn classify_pending(
     pending: Vec<Pending>,
     harness: Harness,
     rules: Arc<LaunchRules>,
+    antigravity_workspaces: Arc<HashMap<String, Vec<PathBuf>>>,
 ) -> Result<(Vec<Pending>, HashMap<String, Pending>)> {
     if pending.is_empty() {
         return Ok((pending, HashMap::new()));
@@ -293,7 +308,12 @@ async fn classify_pending(
             } else if rules.active() {
                 let snapshot =
                     std::fs::File::open(&file.snapshot).context("pending snapshot is missing")?;
-                rules.classify(harness, BufReader::new(snapshot))? == Eligibility::Share
+                rules.classify_for_path(
+                    harness,
+                    &file.metadata.path,
+                    BufReader::new(snapshot),
+                    &antigravity_workspaces,
+                )? == Eligibility::Share
             } else {
                 true
             };
@@ -338,6 +358,7 @@ struct SeenFile {
 struct ScanIndex {
     harness: Harness,
     rules: Arc<LaunchRules>,
+    antigravity_workspaces: Arc<HashMap<String, Vec<PathBuf>>>,
     remote: Arc<HashMap<String, SourceFile>>,
     attempted_failures: HashSet<String>,
     rejected: HashMap<String, (String, String)>,
@@ -384,6 +405,11 @@ fn scan(root: &Path, source: Uuid, pending_root: &Path, mut index: ScanIndex) ->
             .to_str()
             .context("session path must be UTF-8")?
             .replace(std::path::MAIN_SEPARATOR, "/");
+        if index.harness == Harness::Antigravity
+            && sessiondb_adapters::antigravity_conversation_id(&relative).is_none()
+        {
+            continue;
+        }
         if index.attempted_failures.contains(&relative) {
             index.rejected.remove(&relative);
             continue;
@@ -425,7 +451,12 @@ fn scan(root: &Path, source: Uuid, pending_root: &Path, mut index: ScanIndex) ->
         } else {
             if index.rules.active() {
                 let reader = BufReader::new((&file).take(stamp.length.min(index.max_bytes)));
-                match index.rules.classify(index.harness, reader)? {
+                match index.rules.classify_for_path(
+                    index.harness,
+                    &relative,
+                    reader,
+                    &index.antigravity_workspaces,
+                )? {
                     Eligibility::Share => file.rewind()?,
                     Eligibility::Excluded => {
                         excluded += 1;
@@ -636,7 +667,7 @@ pub fn detect() -> Vec<(Harness, PathBuf)> {
     let claude = std::env::var_os("CLAUDE_CONFIG_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| base.home_dir().join(".claude"));
-    [
+    let mut candidates = vec![
         (Harness::Codex, codex.join("sessions")),
         (Harness::Codex, codex.join("archived_sessions")),
         (Harness::Claude, claude.join("projects")),
@@ -651,10 +682,27 @@ pub fn detect() -> Vec<(Harness, PathBuf)> {
                         .join("sessions")
                 }),
         ),
-    ]
-    .into_iter()
-    .filter(|(_, p)| p.is_dir() && !privacy::private_store(p))
-    .collect()
+    ];
+    if let Some(dir) = std::env::var_os("ANTIGRAVITY_APP_DATA_DIR").filter(|v| !v.is_empty()) {
+        candidates.push((Harness::Antigravity, PathBuf::from(dir).join("brain")));
+    }
+    candidates.push((
+        Harness::Antigravity,
+        base.home_dir().join(".gemini/antigravity-cli/brain"),
+    ));
+    candidates.push((
+        Harness::Antigravity,
+        base.home_dir().join(".gemini/antigravity/brain"),
+    ));
+    let mut seen = HashSet::new();
+    candidates
+        .into_iter()
+        .filter(|(harness, p)| {
+            p.is_dir()
+                && !privacy::private_store(p)
+                && seen.insert((*harness, p.canonicalize().unwrap_or_else(|_| p.clone())))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -682,6 +730,7 @@ mod watch_tests {
         let index = |files, previous| ScanIndex {
             harness: Harness::Codex,
             rules: Arc::default(),
+            antigravity_workspaces: Arc::default(),
             remote: Arc::new(files),
             attempted_failures: HashSet::new(),
             rejected: HashMap::new(),
@@ -749,6 +798,7 @@ mod watch_tests {
         let index = |version: &str, watch: bool| ScanIndex {
             harness: Harness::Codex,
             rules: Arc::default(),
+            antigravity_workspaces: Arc::default(),
             remote: Arc::new(HashMap::new()),
             attempted_failures: HashSet::new(),
             max_bytes: 1024,
@@ -795,5 +845,56 @@ mod watch_tests {
         )
         .unwrap();
         assert_eq!(removed.forgotten, [path]);
+    }
+
+    #[test]
+    fn antigravity_scan_collects_only_full_transcripts_and_uses_workspace_map() {
+        let root = tempfile::tempdir().unwrap();
+        let staging = tempfile::tempdir().unwrap();
+        let logs = root.path().join("conv-public/.system_generated/logs");
+        let chunks = logs.join("chunks/transcript_full");
+        let scratch = root.path().join("conv-public/scratch");
+        let hidden_logs = root.path().join("conv-private/.system_generated/logs");
+        for dir in [&logs, &chunks, &scratch, &hidden_logs] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let line = b"{\"step_index\":0,\"source\":\"USER_EXPLICIT\",\"type\":\"USER_INPUT\",\"status\":\"DONE\",\"content\":\"Hi\"}\n";
+        std::fs::write(logs.join("transcript_full.jsonl"), line).unwrap();
+        std::fs::write(logs.join("transcript.jsonl"), line).unwrap();
+        std::fs::write(chunks.join("00000000.jsonl"), line).unwrap();
+        std::fs::write(scratch.join("notes.jsonl"), line).unwrap();
+        std::fs::write(hidden_logs.join("transcript_full.jsonl"), line).unwrap();
+        let rules = Arc::new(LaunchRules::new(&[PathBuf::from("/personal")]).unwrap());
+        let workspaces = Arc::new(HashMap::from([
+            ("conv-public".to_owned(), vec![PathBuf::from("/work")]),
+            (
+                "conv-private".to_owned(),
+                vec![PathBuf::from("/personal/app")],
+            ),
+        ]));
+        let result = scan(
+            root.path(),
+            Uuid::new_v4(),
+            staging.path(),
+            ScanIndex {
+                harness: Harness::Antigravity,
+                rules,
+                antigravity_workspaces: workspaces,
+                remote: Arc::new(HashMap::new()),
+                attempted_failures: HashSet::new(),
+                rejected: HashMap::new(),
+                max_bytes: 1024,
+                version: "1".into(),
+                previous: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(result.excluded, 1);
+        assert_eq!(result.unknown, 0);
+        assert_eq!(result.files.len(), 1);
+        assert_eq!(
+            result.files[0].metadata.path,
+            "conv-public/.system_generated/logs/transcript_full.jsonl"
+        );
     }
 }

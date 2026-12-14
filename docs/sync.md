@@ -9,6 +9,7 @@
 | Codex | `sessions/` and `archived_sessions/` under `$CODEX_HOME` or `~/.codex` |
 | Claude Code | `projects/` under `$CLAUDE_CONFIG_DIR` or `~/.claude` |
 | Pi | `$PI_CODING_AGENT_SESSION_DIR`, or `sessions/` under `$PI_CODING_AGENT_DIR` (default `~/.pi/agent`) |
+| Antigravity | `$ANTIGRAVITY_APP_DATA_DIR/brain`, `~/.gemini/antigravity-cli/brain` and `~/.gemini/antigravity/brain` (collects only `transcript_full.jsonl`) |
 
 Select an explicit store with `sources add --harness HARNESS --root PATH`. A source records the harness, root, device and optional collecting member. On each pass, the watcher checks the member configured for its server. A conflicting label stops uploads from that store.
 
@@ -25,11 +26,11 @@ sessiondb sync include ~/personal              # Allow backfill again
 sessiondb private -- codex                     # Also supports claude and pi
 ```
 
-Directory rules apply to the recorded **launch directory** and its descendants, across all servers configured on the workstation. Changing directories mid-session has no effect. For a symlink, the client saves both its path and its current target. With any exclusions set, files with an unknown launch directory wait locally.
+Directory rules apply to the recorded **launch directory** and its descendants, across all servers configured on the workstation. Changing directories mid-session has no effect. For Antigravity, the client resolves workspace directories from sibling store metadata (`conversation_summaries.db`, `history.jsonl` and subagent descriptors) and excludes the conversation if any attached workspace matches a rule. For a symlink, the client saves both its path and its current target. With any exclusions set, files with an unknown launch directory wait locally.
 
 Rules cover backfills, appends, rewrites and pending retries. An excluded pending snapshot stays local until eligible or replaced by an eligible rewrite. The watcher checks for edits before each upload. Requests already in flight can finish, and uploaded originals remain accessible. For a manual upgrade, stop the old watcher, replace the CLI, save your rules, then run `sessiondb sync install`.
 
-`private` launches the harness in its own `.sessiondb-private` transcript store, which sync always skips. Launch it again to access private history. Codex and Claude can reuse file-based credentials and common settings. A profile-specific keychain may need a separate login. Pi keeps its normal settings. [Local collection decision](decisions/0025-local-sync-exclusions.md)
+`private` launches Codex, Claude Code or Pi in its own `.sessiondb-private` transcript store, which sync always skips. Launch it again to access private history. Codex and Claude can reuse file-based credentials and common settings. A profile-specific keychain may need a separate login. Pi keeps its normal settings. Antigravity (`agy`) does not currently expose an isolated transcript-store override without redirecting `HOME`, so `sessiondb private` refuses it; use `sessiondb sync exclude` for Antigravity privacy. [Local collection decision](decisions/0025-local-sync-exclusions.md) · [Antigravity decision](decisions/0027-antigravity-harness.md)
 
 ## Background service
 

@@ -9,6 +9,7 @@
 | Codex | `$CODEX_HOME/sessions`, `$CODEX_HOME/archived_sessions` | Rollout records, with bounded parent references on newer forks. |
 | Claude Code | `$CLAUDE_CONFIG_DIR/projects` (usually `~/.claude/projects`) | Parent-linked records, including separate subagent files. |
 | Pi | Configured session directory (usually `~/.pi/agent/sessions`) | Versioned header and a tree of entries. |
+| Antigravity | `$ANTIGRAVITY_APP_DATA_DIR/brain`, `~/.gemini/antigravity-cli/brain`, `~/.gemini/antigravity/brain` | Step-indexed `transcript_full.jsonl` per conversation directory, with separate subagent directories. |
 
 Explicit source roots override discovery. The parser reads supported inline artifacts and allowlisted supporting files. It treats recorded commands and remote URLs as data.
 
@@ -33,6 +34,12 @@ A replay can reuse message and attachment UUIDs. Each occurrence gets its own ca
 The header records the format version and optional parent session. Entry IDs and `parentId` define branches. Non-message nodes can connect conversation parents. The adapter retains ordered text, reasoning, tool calls and tool results, and extracts supported native images.
 
 `custom` is extension state. `custom_message` contributes recorded context with harness origin. Model and thinking changes, system prompt updates, compaction, branch summaries and context edits remain events. Entry timestamps use ISO strings and nested message timestamps use epoch milliseconds.
+
+## Antigravity
+
+Each conversation stores a full step log at `<conversation_id>/.system_generated/logs/transcript_full.jsonl`. Sync skips truncated `transcript.jsonl` logs, chunk files and scratch files. Records carrying `truncated_fields` reject the whole file.
+
+`USER_INPUT` preserves raw content and unwraps `<USER_REQUEST>` envelopes for default titles. `PLANNER_RESPONSE` emits ordered reasoning, text and tool-call blocks along with model and token usage counters. `GENERIC` and built-in tool steps map to tool results, marking non-zero `exit_code` or `ERROR`/`CANCELED` statuses as errors. `CHECKPOINT` records become `compaction` events, and `CONVERSATION_HISTORY` and other lifecycle steps stay events. An opening `SYSTEM_MESSAGE` with a `sender=` header links a subagent conversation to its parent.
 
 ## Compatibility and fixtures
 

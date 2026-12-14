@@ -4,7 +4,7 @@ Engineers are doing more of their day-to-day work inside coding-agent harnesses.
 
 Teams use `AGENTS.md` to give agents build commands, coding conventions, and instructions for recurring tasks. As those workflows change, someone has to keep correcting the file. Until they do, every new session inherits the old instructions. Agents can also write down what they learn in files like `MEMORY.md` for preferences and `PAPERCUTS.md` for recurring problems and fixes. Knowledge graphs can connect those notes, and retrieval-augmented generation (RAG) can bring relevant passages into a later session. Deciding what to remember takes judgment and taste. An agent writing notes has to choose which details will matter before it knows what the next task will require. Today’s agents still struggle to make that choice reliably, and every later search of those notes is limited by what they kept. Tuning a memory system to capture finer detail still leaves the agent guessing what will matter later. It burns more tokens writing the notes and contributes to context rot when those notes bring irrelevant details into a future session.
 
-The harness already keeps that history in its local session files. The original request, the corrections you made, the commands that failed, and the output that confirmed the fix are there in sequence. SessionDB syncs sessions from Codex, Claude Code, and Pi into a shared, searchable database. When an agent has a question, it can find the relevant exchange in its own or a teammate’s past work and bring just the evidence it needs into context.
+The harness already keeps that history in its local session files. The original request, the corrections you made, the commands that failed, and the output that confirmed the fix are there in sequence. SessionDB syncs sessions from Codex, Claude Code, Pi, and Antigravity into a shared, searchable database. When an agent has a question, it can find the relevant exchange in its own or a teammate’s past work and bring just the evidence it needs into context.
 
 **[Set up your workstation](docs/cli.md#set-up-a-teammate)** to install the history skill for your agents and connect to your team’s archive.
 
@@ -33,7 +33,7 @@ With client v0.4.0 or later, set directory exclusions **before your first sync**
 sessiondb sync exclude ~/personal ~/work/confidential
 ```
 
-To keep one conversation private in any directory, launch the harness with `sessiondb private`. It writes the transcript to a separate local store that sync skips. Use `claude` or `pi` in place of `codex` for those harnesses. [Local privacy](docs/sync.md#local-privacy)
+To keep one conversation private in any directory, launch the harness with `sessiondb private`. It writes the transcript to a separate local store that sync skips. Use `claude` or `pi` in place of `codex` for those harnesses (for Antigravity, use `sessiondb sync exclude`). [Local privacy](docs/sync.md#local-privacy)
 
 ```sh
 sessiondb private -- codex

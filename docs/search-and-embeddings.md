@@ -23,7 +23,7 @@ The text output links the later reply. JSON includes `first_followup.status` as 
 
 Search across the team for shared procedures. Use `--member HANDLE` or `--mine` for a person's work and `--local` for the current member and device. `--device LABEL` selects an exact device. Member, device, project, harness, tag, tool, role, origin and time filters apply before scoring and coverage.
 
-With `searchThreadContext` support, the CLI identifies the active thread from exactly one of `CODEX_THREAD_ID`, `PI_SESSION_ID` or `CLAUDE_CODE_SESSION_ID`. The server skips that native ID within its harness, using known member and device labels to narrow the exclusion across source bindings. A plain terminal or ambiguous caller searches the requested scope. Use `--include-current` to include the active thread.
+With `searchThreadContext` support, the CLI identifies the active thread from exactly one of `CODEX_THREAD_ID`, `PI_SESSION_ID`, `CLAUDE_CODE_SESSION_ID` or `ANTIGRAVITY_CONVERSATION_ID`. The server skips that native ID within its harness, using known member and device labels to narrow the exclusion across source bindings. A plain terminal or ambiguous caller searches the requested scope. Use `--include-current` to include the active thread.
 
 Relevance ranks ordinary work ahead of harness-injected text. Mixed exchanges score these origins separately. `--origin harness` finds instructions directly. Newest-first keyword search keeps chronological order. [Search context contract](api.md#search)
 

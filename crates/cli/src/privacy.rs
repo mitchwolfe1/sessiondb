@@ -2,9 +2,12 @@ use crate::config;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use sessiondb_types::Harness;
+use sqlx::{Connection, Row, sqlite::SqliteConnectOptions};
 use std::{
-    io::{self, BufRead},
+    collections::HashMap,
+    io::{self, BufRead, BufReader},
     path::{Component, Path, PathBuf},
+    time::Duration,
 };
 
 pub const PRIVATE_STORE: &str = ".sessiondb-private";
@@ -121,21 +124,179 @@ impl LaunchRules {
         !self.directories.is_empty()
     }
 
+    #[cfg(test)]
     pub fn classify(&self, harness: Harness, reader: impl BufRead) -> io::Result<Eligibility> {
+        self.classify_for_path(harness, "", reader, &HashMap::new())
+    }
+
+    pub fn classify_for_path(
+        &self,
+        harness: Harness,
+        relative: &str,
+        reader: impl BufRead,
+        antigravity_workspaces: &HashMap<String, Vec<PathBuf>>,
+    ) -> io::Result<Eligibility> {
         if !self.active() {
             return Ok(Eligibility::Share);
         }
-        let Some(cwd) =
+        if let Some(cwd) =
             sessiondb_adapters::launch_directory(harness, reader)?.filter(|p| p.is_absolute())
-        else {
-            return Ok(Eligibility::Unknown);
-        };
+        {
+            return Ok(self.classify_directories(std::slice::from_ref(&cwd)));
+        }
+        if harness == Harness::Antigravity
+            && let Some(id) = sessiondb_adapters::antigravity_conversation_id(relative)
+            && let Some(workspaces) = antigravity_workspaces.get(id)
+        {
+            return Ok(self.classify_directories(workspaces));
+        }
+        Ok(Eligibility::Unknown)
+    }
+
+    pub fn classify_directories(&self, directories: &[PathBuf]) -> Eligibility {
+        if !self.active() {
+            return Eligibility::Share;
+        }
+        if directories.is_empty() {
+            return Eligibility::Unknown;
+        }
         let matches = |cwd: &Path| self.directories.iter().any(|dir| cwd.starts_with(dir));
-        Ok(if matches(&normalized(&cwd)) || matches(&resolved(&cwd)) {
-            Eligibility::Excluded
-        } else {
+        let mut all_absolute = true;
+        for cwd in directories {
+            if !cwd.is_absolute() {
+                all_absolute = false;
+                continue;
+            }
+            if matches(&normalized(cwd)) || matches(&resolved(cwd)) {
+                return Eligibility::Excluded;
+            }
+        }
+        if all_absolute {
             Eligibility::Share
-        })
+        } else {
+            Eligibility::Unknown
+        }
+    }
+}
+
+/// Load Antigravity conversation workspace directories from sibling local store
+/// metadata (`conversation_summaries.db`, `history.jsonl`, and subagent descriptors).
+/// Missing or unreadable metadata simply leaves those conversations unresolved, so
+/// active directory exclusions fail closed until workspace metadata is available.
+pub async fn load_antigravity_workspaces(brain_root: &Path) -> HashMap<String, Vec<PathBuf>> {
+    let mut map: HashMap<String, Vec<PathBuf>> = HashMap::new();
+    let app_dir = brain_root.parent();
+    if let Some(db_path) = app_dir
+        .map(|dir| dir.join("conversation_summaries.db"))
+        .filter(|path| path.is_file())
+    {
+        let options = SqliteConnectOptions::new()
+            .filename(&db_path)
+            .read_only(true)
+            .busy_timeout(Duration::from_secs(2));
+        if let Ok(mut conn) = sqlx::SqliteConnection::connect_with(&options).await {
+            if let Ok(rows) = sqlx::query(
+                "SELECT conversation_id, workspace_uris FROM conversation_summaries WHERE workspace_uris <> ''",
+            )
+            .fetch_all(&mut conn)
+            .await
+            {
+                for row in rows {
+                    let Ok(id) = row.try_get::<String, _>("conversation_id") else {
+                        continue;
+                    };
+                    let Ok(raw_uris) = row.try_get::<String, _>("workspace_uris") else {
+                        continue;
+                    };
+                    if let Ok(uris) = serde_json::from_str::<Vec<String>>(&raw_uris) {
+                        for uri in uris {
+                            if let Some(path) = parse_workspace_path(&uri) {
+                                push_unique(map.entry(id.clone()).or_default(), path);
+                            }
+                        }
+                    }
+                }
+            }
+            let _ = conn.close().await;
+        }
+    }
+    let brain = brain_root.to_path_buf();
+    let history = app_dir.map(|dir| dir.join("history.jsonl"));
+    let extra = tokio::task::spawn_blocking(move || {
+        let mut extra: HashMap<String, Vec<PathBuf>> = HashMap::new();
+        if let Some(history_path) = history.filter(|path| path.is_file())
+            && let Ok(file) = std::fs::File::open(history_path)
+        {
+            for line in BufReader::new(file).lines().map_while(Result::ok) {
+                let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
+                    continue;
+                };
+                if let (Some(id), Some(ws)) = (
+                    value.get("conversationId").and_then(|v| v.as_str()),
+                    value.get("workspace").and_then(|v| v.as_str()),
+                ) && let Some(path) = parse_workspace_path(ws)
+                {
+                    push_unique(extra.entry(id.to_owned()).or_default(), path);
+                }
+            }
+        }
+        if let Ok(entries) = std::fs::read_dir(&brain) {
+            for entry in entries.flatten() {
+                let subagents = entry.path().join(".system_generated").join("subagents");
+                let Ok(files) = std::fs::read_dir(subagents) else {
+                    continue;
+                };
+                for descriptor in files.flatten() {
+                    let path = descriptor.path();
+                    if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                        continue;
+                    }
+                    let Ok(bytes) = std::fs::read(&path) else {
+                        continue;
+                    };
+                    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+                        continue;
+                    };
+                    let Some(id) = value.get("conversationId").and_then(|v| v.as_str()) else {
+                        continue;
+                    };
+                    let Some(uris) = value.get("workspaceUris").and_then(|v| v.as_array()) else {
+                        continue;
+                    };
+                    for uri in uris.iter().filter_map(|v| v.as_str()) {
+                        if let Some(ws) = parse_workspace_path(uri) {
+                            push_unique(extra.entry(id.to_owned()).or_default(), ws);
+                        }
+                    }
+                }
+            }
+        }
+        extra
+    })
+    .await
+    .unwrap_or_default();
+    for (id, paths) in extra {
+        let entry = map.entry(id).or_default();
+        for path in paths {
+            push_unique(entry, path);
+        }
+    }
+    map
+}
+
+fn parse_workspace_path(raw: &str) -> Option<PathBuf> {
+    if raw.starts_with("file://") {
+        url::Url::parse(raw).ok()?.to_file_path().ok()
+    } else if !raw.is_empty() {
+        Some(PathBuf::from(raw))
+    } else {
+        None
+    }
+}
+
+fn push_unique(paths: &mut Vec<PathBuf>, path: PathBuf) {
+    if !paths.contains(&path) {
+        paths.push(path);
     }
 }
 
@@ -149,6 +310,11 @@ pub fn launch(command: &[std::ffi::OsString]) -> Result<()> {
     let (name, args) = command
         .split_first()
         .context("specify codex, claude or pi")?;
+    if matches!(name.to_str(), Some("agy" | "antigravity")) {
+        bail!(
+            "private sessions are not supported for Antigravity yet because agy does not expose an isolated transcript store without redirecting HOME; use `sessiondb sync exclude <dir>` instead"
+        );
+    }
     let harness: Harness = name
         .to_str()
         .and_then(|s| s.parse().ok())
@@ -187,6 +353,7 @@ pub fn launch(command: &[std::ffi::OsString]) -> Result<()> {
             ],
         ),
         Harness::Pi => ("PI_CODING_AGENT_DIR", ".pi/agent", &[]),
+        Harness::Antigravity => unreachable!("rejected above"),
     };
     let normal = env::var_os(variable)
         .map(PathBuf::from)
@@ -214,6 +381,7 @@ pub fn launch(command: &[std::ffi::OsString]) -> Result<()> {
         Harness::Codex => &["sessions", "archived_sessions"][..],
         Harness::Claude => &["projects"][..],
         Harness::Pi => &[][..],
+        Harness::Antigravity => unreachable!("rejected above"),
     } {
         if store.join(child).is_symlink() {
             bail!("private transcript directory must not be a symlink");
@@ -259,6 +427,7 @@ pub fn launch(command: &[std::ffi::OsString]) -> Result<()> {
                 .arg("--session-dir")
                 .arg(&store);
         }
+        Harness::Antigravity => unreachable!("rejected above"),
     }
     let error = child.args(args).exec();
     Err(error).with_context(|| format!("start private {harness}"))
@@ -330,6 +499,7 @@ mod tests {
             let meta = json!({"type":"file-history-snapshot","snapshot":{"cwd":personal}});
             let first = json!({"type":"user","cwd":cwd});
             let later = json!({"type":"assistant","cwd":personal});
+            let agy = json!({"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","workspace":cwd});
             assert_eq!(
                 classify(&rules, Harness::Codex, &[codex, later.clone()]),
                 expected
@@ -342,8 +512,14 @@ mod tests {
                 classify(&rules, Harness::Claude, &[meta, first, later]),
                 expected
             );
+            assert_eq!(classify(&rules, Harness::Antigravity, &[agy]), expected);
         }
-        for harness in [Harness::Codex, Harness::Claude, Harness::Pi] {
+        for harness in [
+            Harness::Codex,
+            Harness::Claude,
+            Harness::Pi,
+            Harness::Antigravity,
+        ] {
             assert_eq!(
                 classify(&rules, harness, &[json!({"type":"message"})]),
                 Eligibility::Unknown
@@ -353,6 +529,38 @@ mod tests {
                 Eligibility::Share
             );
         }
+        let workspaces = HashMap::from([
+            (
+                "public-id".to_owned(),
+                vec![tmp.path().join("personal-work")],
+            ),
+            (
+                "mixed-id".to_owned(),
+                vec![tmp.path().join("personal-work"), personal.join("secret")],
+            ),
+        ]);
+        assert_eq!(
+            rules
+                .classify_for_path(
+                    Harness::Antigravity,
+                    "public-id/.system_generated/logs/transcript_full.jsonl",
+                    Cursor::new("{\"type\":\"USER_INPUT\"}\n"),
+                    &workspaces,
+                )
+                .unwrap(),
+            Eligibility::Share
+        );
+        assert_eq!(
+            rules
+                .classify_for_path(
+                    Harness::Antigravity,
+                    "mixed-id/.system_generated/logs/transcript_full.jsonl",
+                    Cursor::new("{\"type\":\"USER_INPUT\"}\n"),
+                    &workspaces,
+                )
+                .unwrap(),
+            Eligibility::Excluded
+        );
         #[cfg(unix)]
         {
             fs::create_dir(&personal).unwrap();

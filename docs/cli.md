@@ -28,7 +28,7 @@ Keep `~/.local/bin` on your shell's `PATH`. To build from a source checkout, run
 
 ### Connect and search
 
-Replace the URL and handle below. `connect` prompts for the key, verifies it and saves it for that server. Start a fresh Codex, Claude Code or Pi session to pick up the installed skill.
+Replace the URL and handle below. `connect` prompts for the key, verifies it and saves it for that server. Start a fresh Codex, Claude Code, Pi or Antigravity session to pick up the installed skill.
 
 ```sh
 sessiondb connect https://sessions.example.com --member ada
@@ -41,7 +41,7 @@ At this point your agents can search the team archive. Sharing your sessions is 
 
 **The first sync uploads existing transcripts as well as new ones. Everyone with the key can read their originals.** On v0.3.0, select whole native stores.
 
-With client v0.4.0 or later, run `sessiondb sync exclude ~/personal ~/work/confidential` **before** the first upload to exclude those launch directories and their descendants. For a private conversation in any directory, run `sessiondb private -- codex` (also available for `claude` and `pi`). [Local privacy](sync.md#local-privacy)
+With client v0.4.0 or later, run `sessiondb sync exclude ~/personal ~/work/confidential` **before** the first upload to exclude those launch directories and their descendants. For a private conversation in any directory, run `sessiondb private -- codex` (also available for `claude` and `pi`; use `sessiondb sync exclude` for Antigravity). [Local privacy](sync.md#local-privacy)
 
 Register the stores you want to share. Add `--device-label work-laptop` to either command to choose a device name, or let the client generate a hostname-based label with a short unique suffix.
 

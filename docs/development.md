@@ -47,7 +47,7 @@ sessiondb messages content MESSAGE_ID --json
 sessiondb sessions export SESSION_ID --format native --output session.zip
 ```
 
-For Claude or Pi, register a directory of accepted fixtures for that harness. The full fixture tree also contains rejection cases. The client skips unfinished `.jsonl.part` files. [Fixture guide](../fixtures/README.md)
+For Claude, Pi or Antigravity, register a directory of accepted fixtures for that harness (placing Antigravity snapshots at `<conversation_id>/.system_generated/logs/transcript_full.jsonl`). The full fixture tree also contains rejection cases. The client skips unfinished `.jsonl.part` files. [Fixture guide](../fixtures/README.md)
 
 Stop the development dependencies with this command. Compose retains the volumes.
 

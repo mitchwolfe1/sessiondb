@@ -1,0 +1,154 @@
+{
+  "case": "antigravity-tools-compaction",
+  "sessions": [
+    {
+      "key": "main",
+      "native_session_id": "a0000000-0000-4000-8000-000000000001",
+      "recorded_cwd": null,
+      "project_ids": [],
+      "messages": [
+        {
+          "key": "u1",
+          "role": "user",
+          "native_role": "USER_EXPLICIT",
+          "origin": "native_user",
+          "native_ids": [
+            "line:1"
+          ],
+          "parent_key": null,
+          "timestamp": "2026-11-16T12:00:00Z",
+          "content": [
+            {
+              "type": "text",
+              "text": "<USER_REQUEST>\nCheck the retry policy.\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-11-16T12:00:00Z.\n</ADDITIONAL_METADATA>"
+            }
+          ]
+        },
+        {
+          "key": "a1",
+          "role": "assistant",
+          "native_role": "MODEL",
+          "origin": "model",
+          "native_ids": [
+            "line:3"
+          ],
+          "parent_key": "u1",
+          "timestamp": "2026-11-16T12:00:02Z",
+          "provider_usage": {
+            "input_tokens": 1200,
+            "cache_read_tokens": 300,
+            "output_tokens": 45
+          },
+          "content": [
+            {
+              "type": "reasoning",
+              "text": "Check the config file and verify tests.",
+              "redacted": false
+            },
+            {
+              "type": "tool_call",
+              "call_id": null,
+              "name": "read_file",
+              "input": {
+                "encoding": "json",
+                "value": {
+                  "Path": "/home/ada/app/retry.toml"
+                }
+              }
+            },
+            {
+              "type": "tool_call",
+              "call_id": null,
+              "name": "run_command",
+              "input": {
+                "encoding": "json",
+                "value": {
+                  "CommandLine": "cargo test"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "key": "t1",
+          "role": "tool",
+          "native_role": "GENERIC",
+          "origin": "tool",
+          "native_ids": [
+            "line:4"
+          ],
+          "parent_key": "a1",
+          "timestamp": "2026-11-16T12:00:03Z",
+          "content": [
+            {
+              "type": "tool_result",
+              "call_id": null,
+              "status": "success",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "retries = 3\n"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "key": "t2",
+          "role": "tool",
+          "native_role": "RUN_COMMAND",
+          "origin": "tool",
+          "native_ids": [
+            "line:5"
+          ],
+          "parent_key": "t1",
+          "timestamp": "2026-11-16T12:00:04Z",
+          "content": [
+            {
+              "type": "tool_result",
+              "call_id": null,
+              "status": "error",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "test retry_backoff ... FAILED"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "key": "a2",
+          "role": "assistant",
+          "native_role": "MODEL",
+          "origin": "model",
+          "native_ids": [
+            "line:7"
+          ],
+          "parent_key": "t2",
+          "timestamp": "2026-11-16T12:00:06Z",
+          "provider_usage": {
+            "input_tokens": 800,
+            "cache_read_tokens": 0,
+            "output_tokens": 20
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "The retry policy is set to 3, and retry_backoff failed."
+            }
+          ]
+        }
+      ],
+      "events": [
+        {
+          "type": "conversation_history"
+        },
+        {
+          "type": "compaction"
+        }
+      ],
+      "relations": []
+    }
+  ]
+}

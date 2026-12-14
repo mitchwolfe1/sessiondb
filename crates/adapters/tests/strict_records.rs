@@ -11,12 +11,14 @@ const PI: &str = concat!(
     "{\"type\":\"session\",\"id\":\"fixture\",\"version\":3}\n",
     "{\"type\":\"message\",\"id\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"Synthetic fixture.\"}}\n"
 );
+const ANTIGRAVITY: &str = "{\"step_index\":0,\"source\":\"USER_EXPLICIT\",\"type\":\"USER_INPUT\",\"status\":\"DONE\",\"created_at\":\"2026-11-16T12:00:00Z\",\"content\":\"Synthetic fixture.\"}\n";
 
 fn snapshot(harness: Harness) -> &'static str {
     match harness {
         Harness::Codex => CODEX,
         Harness::Claude => CLAUDE,
         Harness::Pi => PI,
+        Harness::Antigravity => ANTIGRAVITY,
     }
 }
 
@@ -30,7 +32,12 @@ fn reject(harness: Harness, tail: &str) {
 
 #[test]
 fn malformed_and_unrecognized_records_never_return_a_prefix() {
-    for harness in [Harness::Codex, Harness::Claude, Harness::Pi] {
+    for harness in [
+        Harness::Codex,
+        Harness::Claude,
+        Harness::Pi,
+        Harness::Antigravity,
+    ] {
         for tail in [
             "{private-fixture-marker",
             "[]",
@@ -166,6 +173,34 @@ fn invalid_native_content_is_rejected_in_each_harness() {
             Harness::Pi,
             json!({"type":"message","id":"bad","message":{"role":"assistant","content":[{"type":"toolCall","name":"fixture","arguments":"{private-fixture-marker"}]}}),
         ),
+        (
+            Harness::Antigravity,
+            json!({"step_index":1,"source":"private-fixture-marker","type":"USER_INPUT","status":"DONE"}),
+        ),
+        (
+            Harness::Antigravity,
+            json!({"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"private-fixture-marker"}),
+        ),
+        (
+            Harness::Antigravity,
+            json!({"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"args":{}}]}),
+        ),
+        (
+            Harness::Antigravity,
+            json!({"step_index":1,"source":"MODEL","type":"GENERIC","status":"DONE","truncated_fields":["private-fixture-marker"]}),
+        ),
+        (
+            Harness::Antigravity,
+            json!({"step_index":"bad","source":"MODEL","type":"GENERIC","status":"DONE"}),
+        ),
+        (
+            Harness::Antigravity,
+            json!({"step_index":1,"source":"MODEL","type":"GENERIC","status":"DONE","exit_code":"private-fixture-marker"}),
+        ),
+        (
+            Harness::Antigravity,
+            json!({"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","tool_calls":[{"name":"read_file"}]}),
+        ),
     ];
     for (harness, record) in cases {
         reject(harness, &record.to_string());
@@ -191,7 +226,12 @@ fn inherited_history_cutoffs_must_be_complete_unsigned_integers() {
 
 #[test]
 fn a_complete_final_object_does_not_require_a_newline() {
-    for harness in [Harness::Codex, Harness::Claude, Harness::Pi] {
+    for harness in [
+        Harness::Codex,
+        Harness::Claude,
+        Harness::Pi,
+        Harness::Antigravity,
+    ] {
         let input = snapshot(harness).trim_end();
         let parsed = parse(harness, "fixture.jsonl", input.as_bytes()).unwrap();
         assert_eq!(parsed.sessions[0].messages.len(), 1);
@@ -244,6 +284,11 @@ fn supported_event_envelopes_retain_variable_payloads() {
             Harness::Pi,
             json!({"type":"custom","id":"event","parentId":"user","customType":"fixture-state","data":{"n":1}}),
             "custom",
+        ),
+        (
+            Harness::Antigravity,
+            json!({"step_index":1,"source":"SYSTEM","type":"CHECKPOINT","status":"DONE","created_at":"2026-11-16T12:00:01Z","content":"Summary.","extension":{"n":1}}),
+            "compaction",
         ),
     ];
     for (harness, record, event_type) in cases {

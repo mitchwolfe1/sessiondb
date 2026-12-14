@@ -125,6 +125,7 @@ async fn info(State(state): State<Arc<AppState>>) -> Json<ServerInfo> {
             "codex",
             "claude",
             "pi",
+            "antigravity",
             "getArtifact",
             "getArtifactContent",
             "searchMessages",

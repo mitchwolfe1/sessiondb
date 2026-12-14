@@ -2,7 +2,7 @@
 
 ## Product direction
 
-SessionDB is a database for coding-agent sessions. Lead with storing, automatically syncing, accessing, querying, and searching Codex, Claude Code, and Pi sessions through conventional CLI/API/SDK interfaces, with embedding extensibility.
+SessionDB is a database for coding-agent sessions. Lead with storing, automatically syncing, accessing, querying, and searching Codex, Claude Code, Pi, and Antigravity sessions through conventional CLI/API/SDK interfaces, with embedding extensibility.
 
 Lead with capabilities and usage, as database and developer-tool documentation does. Every client with the instance API key has identical full access to one shared collection. There are no users, organizations, scoped credentials, or per-session permissions. Put key management and deployment details in the relevant reference pages. Explain sessions and useful workflows before credential configuration or internal storage bookkeeping.
 

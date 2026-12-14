@@ -4,7 +4,7 @@ The CLI and Rust SDK use the same HTTP API. Applications can use it to browse co
 
 ## On-demand agent lookup
 
-From an unpacked release or checkout, run the installer with Python 3 available. It detects Codex, Claude Code and Pi from their executables on `PATH` or their user config directories. [Team setup](cli.md#set-up-a-teammate)
+From an unpacked release or checkout, run the installer with Python 3 available. It detects Codex, Claude Code, Pi and Antigravity from their executables on `PATH` or their user config directories. [Team setup](cli.md#set-up-a-teammate)
 
 ```sh
 ./scripts/install-harnesses --dry-run
@@ -16,8 +16,9 @@ From an unpacked release or checkout, run the installer with Python 3 available.
 | Codex | `~/.agents/skills/sessiondb` | `$CODEX_HOME/AGENTS.md` or the active `AGENTS.override.md` |
 | Claude Code | `$CLAUDE_CONFIG_DIR/skills/sessiondb` | `$CLAUDE_CONFIG_DIR/CLAUDE.md` |
 | Pi | `~/.agents/skills/sessiondb` | Active context file in `$PI_CODING_AGENT_DIR`, normally `AGENTS.md` |
+| Antigravity | `~/.agents/skills/sessiondb` | Active global rule file, defaulting to `~/.gemini/config/AGENTS.md` |
 
-The default config directories are `~/.codex`, `~/.claude` and `~/.pi/agent`. Start a fresh session after installation. In Codex you can also invoke `$sessiondb` explicitly.
+The default config directories are `~/.codex`, `~/.claude`, `~/.pi/agent` and `~/.gemini/config` (with Antigravity app data in `~/.gemini/antigravity-cli` or `~/.gemini/antigravity`). Start a fresh session after installation. In Codex you can also invoke `$sessiondb` explicitly.
 
 The startup prompt suggests a focused history search when a request assumes background the agent would have to reconstruct. For an unfamiliar name or piece of jargon that may be specific to the user's work, the agent runs `sessiondb search` with the name or phrase from the request before exploring other projects. The agent verifies facts that may have changed against a current source.
 

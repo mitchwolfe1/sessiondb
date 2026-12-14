@@ -1,7 +1,10 @@
 //! Parse native session snapshots without reading other paths or executing content.
 //! Malformed or unsupported records reject the complete snapshot; no partial projection is returned.
+mod antigravity;
 mod codex;
 mod tree;
+
+pub use antigravity::transcript_conversation_id as antigravity_conversation_id;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Utc};
@@ -138,7 +141,9 @@ impl NativeSession {
             .filter(|m| m.origin == Origin::NativeUser)
             .flat_map(|m| &m.content)
             .find_map(|b| match b {
-                FullContentBlock::Text { text } => title_text(text),
+                FullContentBlock::Text { text } => {
+                    title_text(antigravity::unwrap_user_request(text).unwrap_or(text))
+                }
                 _ => None,
             })
             .unwrap_or_else(|| "Untitled session".into())
@@ -200,6 +205,17 @@ pub fn launch_directory(harness: Harness, mut reader: impl BufRead) -> io::Resul
                 Err(_) => return Ok(None),
             }
         }
+        if harness == Harness::Antigravity {
+            match serde_json::from_slice::<Value>(&line) {
+                Ok(record) => {
+                    if let Some(dir) = antigravity::workspace_from_record(&record) {
+                        return Ok(Some(PathBuf::from(dir)));
+                    }
+                    continue;
+                }
+                Err(_) => return Ok(None),
+            }
+        }
         return Ok(serde_json::from_slice::<Header>(&line)
             .ok()
             .and_then(|record| match (harness, record.kind.as_str()) {
@@ -219,6 +235,7 @@ pub trait HarnessAdapter: Send + Sync {
 pub struct CodexAdapter;
 pub struct ClaudeAdapter;
 pub struct PiAdapter;
+pub struct AntigravityAdapter;
 macro_rules! builtin_adapter {
     ($adapter:ident,$harness:ident) => {
         impl HarnessAdapter for $adapter {
@@ -234,12 +251,14 @@ macro_rules! builtin_adapter {
 builtin_adapter!(CodexAdapter, Codex);
 builtin_adapter!(ClaudeAdapter, Claude);
 builtin_adapter!(PiAdapter, Pi);
+builtin_adapter!(AntigravityAdapter, Antigravity);
 
 pub fn adapter(harness: Harness) -> &'static dyn HarnessAdapter {
     match harness {
         Harness::Codex => &CodexAdapter,
         Harness::Claude => &ClaudeAdapter,
         Harness::Pi => &PiAdapter,
+        Harness::Antigravity => &AntigravityAdapter,
     }
 }
 
@@ -252,6 +271,7 @@ fn parse_native(harness: Harness, path: &str, bytes: &[u8]) -> Result<ParsedFile
         Harness::Codex => codex::parse(&records)?,
         Harness::Claude => tree::claude(path, &records)?,
         Harness::Pi => tree::pi(&records)?,
+        Harness::Antigravity => antigravity::parse(path, &records)?,
     };
     resolve_calls(&mut session);
     Ok(ParsedFile {

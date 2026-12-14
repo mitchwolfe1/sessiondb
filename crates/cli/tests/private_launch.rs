@@ -118,4 +118,16 @@ fn launch_preserves_arguments_working_directory_and_status_and_separates_native_
             assert!(blocked.stdout.is_empty());
         }
     }
+    for name in ["agy", "antigravity"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_sessiondb"))
+            .args(["private", "--", name])
+            .current_dir(home.path())
+            .env("HOME", home.path())
+            .env("PATH", &bin)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("sync exclude"));
+        assert!(output.stdout.is_empty());
+    }
 }

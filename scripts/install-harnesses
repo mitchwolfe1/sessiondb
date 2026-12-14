@@ -29,6 +29,24 @@ GUIDANCE = (
 )
 
 
+def antigravity_instruction_file(home):
+    candidates = (
+        home / ".gemini" / "config" / "AGENTS.md",
+        home / ".gemini" / "config" / "GEMINI.md",
+        home / ".gemini" / "AGENTS.md",
+        home / ".gemini" / "GEMINI.md",
+    )
+    for path in candidates:
+        if path.is_file():
+            content = path.read_bytes()
+            if BEGIN in content or b"<!-- sessiondb-history:start -->" in content:
+                return path
+    for path in candidates:
+        if path.is_file():
+            return path
+    return candidates[0]
+
+
 def instruction_file(command, config):
     if command == "claude":
         return config / "CLAUDE.md"
@@ -157,8 +175,41 @@ def main():
             skills.add(destination(new_shared / SKILL.name))
         guides.add(destination(instruction_file(command, config)))
 
+    antigravity_dirs = [
+        home / ".gemini" / "antigravity-cli",
+        home / ".gemini" / "antigravity",
+    ]
+    custom_agy = os.environ.get("ANTIGRAVITY_APP_DATA_DIR")
+    if custom_agy:
+        antigravity_dirs.insert(0, Path(custom_agy).expanduser())
+    if shutil.which("agy") or any(d.is_dir() for d in antigravity_dirs):
+        detected.append("Antigravity")
+        shared = destination(home / ".agents" / "skills")
+        old_shared = shared / PREVIOUS
+        new_shared = shared / SKILL.parent.name
+        has_shared = (new_shared / SKILL.name).is_file() or os.path.lexists(old_shared)
+        if os.path.lexists(old_shared):
+            previous.add(old_shared)
+        has_native = False
+        for native_root in (
+            home / ".gemini" / "config" / "skills",
+            home / ".gemini" / "antigravity-cli" / "skills",
+            home / ".gemini" / "skills",
+        ):
+            native = destination(native_root)
+            old_native = native / PREVIOUS
+            new_native = native / SKILL.parent.name
+            if os.path.lexists(old_native):
+                previous.add(old_native)
+            if (new_native / SKILL.name).is_file() or os.path.lexists(old_native):
+                has_native = True
+                skills.add(destination(new_native / SKILL.name))
+        if has_shared or not has_native:
+            skills.add(destination(new_shared / SKILL.name))
+        guides.add(destination(antigravity_instruction_file(home)))
+
     if not detected:
-        print("No Codex, Claude Code or Pi installation detected.")
+        print("No Codex, Claude Code, Pi or Antigravity installation detected.")
         return
     print("Detected: " + ", ".join(detected))
     if not args.dry_run and not shutil.which("sessiondb"):

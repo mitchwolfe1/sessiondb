@@ -47,6 +47,7 @@ The initial migration is immutable on deployed instances. Add forward migrations
 | 0004–0005 | Backfill search passages and exchange vectors, then repack oversized blocks. On large upgrades from 0003, `PGOPTIONS="-c jit=off -c enable_seqscan=off"` can speed up the migration process. Restore normal planner settings when serving. |
 | 0006 | Adds embedding profiles and text hashes. To enable vector storage, install pgvector, run `CREATE EXTENSION vector` in the catalog and rerun `migrate`. |
 | 0007 | Adds nullable source member labels. Upgrade the server before enabling member attribution on clients. Restart manually upgraded watchers with `sessiondb sync install`. A source label applies to previously accepted sessions. |
+| 0008 | Extends `sessions` and `sources` harness checks to allow `antigravity`. Upgrade the server and run `migrate` before registering Antigravity sources. |
 
 ## Backup and restore
 

@@ -35,6 +35,7 @@ Malformed function-argument JSON rejects the file. Free-form input and string ou
 - **Codex** emits model-facing messages and tool calls once. Lifecycle, compaction and rollback records remain events.
 - **Claude Code** coalesces contiguous fragments of the same provider response on the same branch, retaining block order, native anchors and one usage snapshot. Wire user messages with mixed text and tool results split in native order.
 - **Pi** preserves ordered native blocks, maps `toolResult` to the tool role and follows ancestry through intervening non-message entries.
+- **Antigravity** normalizes `USER_INPUT`, `PLANNER_RESPONSE`, `SYSTEM_MESSAGE` and tool steps from `transcript_full.jsonl`, keeps `CHECKPOINT` and lifecycle steps as events, and rejects truncated `transcript.jsonl` records.
 
 Origins are `native_user`, `model`, `tool`, `harness` or `unknown`. A native user role alone cannot establish human authorship. Generated summaries and injected context can have harness origin. Usage counters retain their provider’s shape. [Adapter details](harness-adapters.md)
 

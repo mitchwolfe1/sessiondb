@@ -15,7 +15,7 @@ macro_rules! string_enum {
         impl FromStr for $name { type Err = String; fn from_str(s: &str) -> Result<Self, String> { match s { $($text => Ok(Self::$variant)),+, _ => Err(format!("unsupported {}: {s}", stringify!($name))) } } }
     };
 }
-string_enum!(Harness { Codex => "codex", Claude => "claude", Pi => "pi" });
+string_enum!(Harness { Codex => "codex", Claude => "claude", Pi => "pi", Antigravity => "antigravity" });
 string_enum!(Role { User => "user", Assistant => "assistant", System => "system", Tool => "tool", Unknown => "unknown" });
 string_enum!(Origin { NativeUser => "native_user", Model => "model", Tool => "tool", Harness => "harness", Unknown => "unknown" });
 

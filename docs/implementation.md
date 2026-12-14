@@ -6,7 +6,7 @@
 
 | Area | Implemented in this checkout |
 | --- | --- |
-| Collection | Codex, Claude Code and Pi backfill, one-shot sync, watch mode, Linux and macOS login services, saved snapshots and per-file recovery. [Sync](sync.md) |
+| Collection | Codex, Claude Code, Pi and Antigravity backfill, one-shot sync, watch mode, Linux and macOS login services, saved snapshots and per-file recovery. [Sync](sync.md) |
 | Storage | PostgreSQL catalog, immutable S3 originals and artifacts, preserved rewrites, range reads and orphan cleanup. Unsupported records reject the whole file before storage. [Data model](data-model.md) |
 | Reading | Session lists, messages, branches, subagent and inherited-history references, full content and native ZIP exports. [CLI](cli.md#everyday-use) |
 | Search | PostgreSQL keyword search, optional pgvector semantic and hybrid search, member/device filters and citations. `--open-first` opens the first hit on its branch and quotes a linked later user reply when available. [Search guide](search-and-embeddings.md) |
