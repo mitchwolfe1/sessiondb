@@ -8,13 +8,13 @@ Ask your teammate for the server URL and instance API key. Choose a member handl
 
 ### Install
 
-The v0.5.0 release provides a Linux x86-64 archive. Download it and `SHA256SUMS` into a fresh directory. Substitute the matching filename for another release, or build from source if your platform has no archive. The harness installer requires Python 3. [v0.5.0 downloads](https://github.com/mitchwolfe1/sessiondb/releases/tag/v0.5.0)
+The v0.6.0 release provides a Linux x86-64 archive. Download it and `SHA256SUMS` into a fresh directory. Substitute the matching filename for another release, or build from source if your platform has no archive. The harness installer requires Python 3. [v0.6.0 downloads](https://github.com/mitchwolfe1/sessiondb/releases/tag/v0.6.0)
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
 (
   set -e
-  archive=sessiondb-v0.5.0-x86_64-unknown-linux-gnu.tar.gz
+  archive=sessiondb-v0.6.0-x86_64-unknown-linux-gnu.tar.gz
   awk -v file="$archive" '$2 == file' SHA256SUMS | shasum -a 256 -c -
   tar -xzf "$archive"
   cd "${archive%.tar.gz}"

@@ -14,7 +14,7 @@
 | Distribution | Native client archives, checksums and sync-time updates for the binary, skill and managed harness instructions. [Release procedure](development.md#release-the-client) |
 | Operations | Forward migrations, readiness checks, request IDs and optional aggregate metrics. [Operations](operations.md) |
 
-**Release availability.** The v0.5.0 release includes the Linux x86-64 client with Antigravity harness support, updated agent lookup guidance, directory exclusions and private sessions. The updated server supports Antigravity sessions, active-thread exclusion, ranking by message origin and readable previews of long answers. [v0.5.0 downloads](https://github.com/mitchwolfe1/sessiondb/releases/tag/v0.5.0) · [Local privacy](sync.md#local-privacy) · [Prior-work search](search-and-embeddings.md#searching-prior-work)
+**Release availability.** The v0.6.0 release includes the Linux x86-64 client with the read-only local browser viewer (served automatically by `sync --watch` and `sessiondb viewer`, with local viewer message citations), Antigravity harness support, updated agent lookup guidance, directory exclusions and private sessions. The updated server supports Antigravity sessions, active-thread exclusion, ranking by message origin and readable previews of long answers. [v0.6.0 downloads](https://github.com/mitchwolfe1/sessiondb/releases/tag/v0.6.0) · [Local privacy](sync.md#local-privacy) · [Prior-work search](search-and-embeddings.md#searching-prior-work)
 
 ## Planned
 
