@@ -77,7 +77,9 @@ For an older development `.env`, rename `SESSIONDB_DEV_S3_ACCESS_KEY` to `SESSIO
 
 ## Release the client
 
-Build and publish locally with an authenticated GitHub CLI. Use a new client version and matching tag for every release, including skill-only updates. Run the checks below on the release commit. On each target Linux or macOS machine, package the same checkout.
+Pushing an annotated `v*` tag triggers [`.github/workflows/release-client.yml`](../.github/workflows/release-client.yml), which packages and verifies Linux x86-64 (`x86_64-unknown-linux-gnu`) and macOS Apple Silicon (`aarch64-apple-darwin`) archives with `scripts/package-client` and publishes them alongside `SHA256SUMS` via `scripts/publish-client-release`.
+
+To build and publish manually instead with an authenticated GitHub CLI, use a new client version and matching tag for every release, including skill-only updates. Run the checks below on the release commit. On each target Linux or macOS machine, package the same checkout.
 
 ```sh
 tag="v$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "sessiondb-cli") | .version')"
