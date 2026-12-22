@@ -21,6 +21,8 @@ root = "~/.pi/agent/sessions"
 
 [sync]
 auto_update = true
+# Set automatically by `sessiondb sources add --detect` to pick up new harness stores later
+# auto_detect = true
 reconcile_interval_seconds = 60
 upload_concurrency = 4
 # Optional launch-directory exclusions on this workstation

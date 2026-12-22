@@ -784,6 +784,7 @@ async fn run(args: &Cli) -> Result<()> {
                 "api_key":has_key.then_some("[redacted]"),"sources":config.sources,"sync":config.sync,
                 "viewer":{"enabled":config.viewer.enabled,"port":config.viewer.port,"url":config.viewer.base_url()}});
             value["sync"]["auto_update"] = config.sync.auto_update.into();
+            value["sync"]["auto_detect"] = config.sync.auto_detect.into();
             value["sync"]["exclude_dirs"] = json!(&config.sync.exclude_dirs);
             emit(args, &value, |out| {
                 writeln!(
@@ -895,6 +896,35 @@ async fn run(args: &Cli) -> Result<()> {
                         && !args.quiet
                     {
                         eprintln!("Client update failed; continuing sync: {error:#}");
+                    }
+                    let discovered = sync::discover_new_sources(
+                        client.server(),
+                        &config.sources,
+                        config.sync.auto_detect,
+                    );
+                    if !discovered.is_empty() {
+                        let _writer = config::write_lock(&args.config)?;
+                        let mut latest = load_config(args).await?;
+                        let mut added = Vec::new();
+                        for source in discovered {
+                            if !latest.sources.contains(&source) {
+                                added.push((source.harness, source.root.clone()));
+                                latest.sources.push(source);
+                            }
+                        }
+                        if !added.is_empty() {
+                            config::save(&args.config, &latest)?;
+                            config = latest;
+                            if !args.quiet {
+                                for (harness, root) in added {
+                                    eprintln!(
+                                        "Discovered {} {}",
+                                        harness,
+                                        clean(&root.display().to_string())
+                                    );
+                                }
+                            }
+                        }
                     }
                     let sources: Vec<_> = config
                         .sources
@@ -1627,6 +1657,9 @@ async fn source_command(
                     config.sources.push(configured);
                 }
                 registered.push(source);
+            }
+            if *detect {
+                config.sync.auto_detect = true;
             }
             config::save(&args.config, config)?;
             emit(args, &registered, |out| {

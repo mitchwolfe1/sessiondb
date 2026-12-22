@@ -657,7 +657,7 @@ fn remove_snapshot(state: &LocalState, snapshot: &Path) -> Result<()> {
         Err(error) => Err(error.into()),
     }
 }
-pub fn detect() -> Vec<(Harness, PathBuf)> {
+fn standard_candidates() -> Vec<(Harness, PathBuf)> {
     let Some(base) = directories::BaseDirs::new() else {
         return vec![];
     };
@@ -694,8 +694,12 @@ pub fn detect() -> Vec<(Harness, PathBuf)> {
         Harness::Antigravity,
         base.home_dir().join(".gemini/antigravity/brain"),
     ));
-    let mut seen = HashSet::new();
     candidates
+}
+
+pub fn detect() -> Vec<(Harness, PathBuf)> {
+    let mut seen = HashSet::new();
+    standard_candidates()
         .into_iter()
         .filter(|(harness, p)| {
             p.is_dir()
@@ -703,6 +707,73 @@ pub fn detect() -> Vec<(Harness, PathBuf)> {
                 && seen.insert((*harness, p.canonicalize().unwrap_or_else(|_| p.clone())))
         })
         .collect()
+}
+
+fn normalized_root(path: &Path) -> PathBuf {
+    let expanded = expand(path).unwrap_or_else(|_| path.to_owned());
+    expanded.canonicalize().unwrap_or(expanded)
+}
+
+/// Discover newly created native stores on this workstation for `server`.
+///
+/// When `auto_detect` is enabled (set by `sessiondb sources add --detect`), any newly
+/// appearing standard harness store is added. Even when `auto_detect` is disabled,
+/// sibling standard stores for a harness already configured via one of its standard
+/// locations (such as Antigravity App alongside Antigravity CLI, or Codex archived
+/// sessions alongside Codex sessions) are discovered automatically without touching
+/// custom/non-standard roots.
+pub fn discover_new_sources(
+    server: &str,
+    existing: &[ConfiguredSource],
+    auto_detect: bool,
+) -> Vec<ConfiguredSource> {
+    discover_new_sources_from(
+        server,
+        existing,
+        auto_detect,
+        standard_candidates(),
+        detect(),
+    )
+}
+
+fn discover_new_sources_from(
+    server: &str,
+    existing: &[ConfiguredSource],
+    auto_detect: bool,
+    standard: Vec<(Harness, PathBuf)>,
+    detected: Vec<(Harness, PathBuf)>,
+) -> Vec<ConfiguredSource> {
+    let mut configured = HashSet::new();
+    for source in existing.iter().filter(|s| s.server == server) {
+        configured.insert((source.harness, normalized_root(&source.root)));
+    }
+    let standard_set: HashSet<(Harness, PathBuf)> = standard
+        .into_iter()
+        .map(|(h, p)| (h, normalized_root(&p)))
+        .collect();
+    let enabled_standard_harnesses: HashSet<Harness> = configured
+        .iter()
+        .filter(|entry| standard_set.contains(*entry))
+        .map(|(h, _)| *h)
+        .collect();
+
+    let mut added = Vec::new();
+    for (harness, root) in detected {
+        let canonical = normalized_root(&root);
+        if configured.contains(&(harness, canonical.clone())) {
+            continue;
+        }
+        if !auto_detect && !enabled_standard_harnesses.contains(&harness) {
+            continue;
+        }
+        configured.insert((harness, canonical.clone()));
+        added.push(ConfiguredSource {
+            server: server.to_owned(),
+            harness,
+            root: canonical,
+        });
+    }
+    added
 }
 
 #[cfg(test)]
@@ -895,6 +966,74 @@ mod watch_tests {
         assert_eq!(
             result.files[0].metadata.path,
             "conv-public/.system_generated/logs/transcript_full.jsonl"
+        );
+    }
+
+    #[test]
+    fn discovers_sibling_standard_stores_and_auto_detect_harnesses_without_touching_custom_roots() {
+        let dir = tempfile::tempdir().unwrap();
+        let agy_cli = dir.path().join("antigravity-cli/brain");
+        let agy_app = dir.path().join("antigravity/brain");
+        let codex = dir.path().join("codex/sessions");
+        let claude = dir.path().join("claude/projects");
+        let custom = dir.path().join("custom/brain");
+        for path in [&agy_cli, &agy_app, &codex, &claude, &custom] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        let standard = vec![
+            (Harness::Antigravity, agy_cli.clone()),
+            (Harness::Antigravity, agy_app.clone()),
+            (Harness::Codex, codex.clone()),
+            (Harness::Claude, claude.clone()),
+        ];
+        let detected = standard.clone();
+        let server = "http://athena:6767/";
+
+        // 1. Custom non-standard root with auto_detect=false discovers nothing.
+        let custom_existing = vec![ConfiguredSource {
+            server: server.into(),
+            harness: Harness::Antigravity,
+            root: custom.clone(),
+        }];
+        let none = discover_new_sources_from(
+            server,
+            &custom_existing,
+            false,
+            standard.clone(),
+            detected.clone(),
+        );
+        assert!(none.is_empty());
+
+        // 2. Standard Antigravity CLI root with auto_detect=false discovers sibling Antigravity App root only.
+        let cli_existing = vec![ConfiguredSource {
+            server: server.into(),
+            harness: Harness::Antigravity,
+            root: agy_cli.clone(),
+        }];
+        let sibling = discover_new_sources_from(
+            server,
+            &cli_existing,
+            false,
+            standard.clone(),
+            detected.clone(),
+        );
+        assert_eq!(sibling.len(), 1);
+        assert_eq!(sibling[0].harness, Harness::Antigravity);
+        assert_eq!(sibling[0].root, agy_app.canonicalize().unwrap());
+
+        // 3. With auto_detect=true, all newly detected standard stores are added without duplicates.
+        let all = discover_new_sources_from(server, &cli_existing, true, standard, detected);
+        assert_eq!(all.len(), 3);
+        assert!(all.iter().any(
+            |s| s.harness == Harness::Antigravity && s.root == agy_app.canonicalize().unwrap()
+        ));
+        assert!(
+            all.iter()
+                .any(|s| s.harness == Harness::Codex && s.root == codex.canonicalize().unwrap())
+        );
+        assert!(
+            all.iter()
+                .any(|s| s.harness == Harness::Claude && s.root == claude.canonicalize().unwrap())
         );
     }
 }

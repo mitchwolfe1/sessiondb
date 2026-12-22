@@ -201,6 +201,15 @@ class HarnessInstallTest(unittest.TestCase):
         self.assertFalse((self.home / ".agents").exists())
         self.assertFalse((self.home / ".codex/AGENTS.md").exists())
 
+    def test_antigravity_app_dir_and_native_skill_update(self):
+        app_dir = self.home / ".gemini/antigravity"
+        native = app_dir / SKILL
+        native.parent.mkdir(parents=True)
+        native.write_bytes(b"Outdated Antigravity App skill")
+        self.assertIn("Detected: Antigravity\n", self.install().stdout)
+        self.assertEqual(native.read_bytes(), BUNDLED)
+        self.assertIn(START, (self.home / ".gemini/config/AGENTS.md").read_bytes())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -89,6 +89,8 @@ impl FileStamp {
 pub struct SyncOptions {
     #[serde(skip_serializing_if = "is_true")]
     pub auto_update: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub auto_detect: bool,
     pub reconcile_interval_seconds: u64,
     pub upload_concurrency: usize,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -99,6 +101,10 @@ pub struct SyncOptions {
 // Keep default configs readable by clients that predate automatic updates.
 fn is_true(value: &bool) -> bool {
     *value
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 fn is_default_viewer_port(port: &u16) -> bool {
@@ -141,6 +147,7 @@ impl Default for SyncOptions {
     fn default() -> Self {
         Self {
             auto_update: true,
+            auto_detect: false,
             reconcile_interval_seconds: 60,
             upload_concurrency: 4,
             exclude_dirs: Vec::new(),
@@ -633,5 +640,15 @@ root="/fixture/codex"
 
         std::fs::write(&path, "[viewer]\nport = 0\n").unwrap();
         assert!(load(&path, dir.path(), None).await.is_err());
+
+        std::fs::write(&path, "[sync]\nauto_detect = true\n").unwrap();
+        let auto = load(&path, dir.path(), None).await.unwrap();
+        assert!(auto.sync.auto_detect);
+        save(&path, &auto).unwrap();
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("auto_detect = true")
+        );
     }
 }

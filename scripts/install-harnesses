@@ -182,7 +182,7 @@ def main():
     custom_agy = os.environ.get("ANTIGRAVITY_APP_DATA_DIR")
     if custom_agy:
         antigravity_dirs.insert(0, Path(custom_agy).expanduser())
-    if shutil.which("agy") or any(d.is_dir() for d in antigravity_dirs):
+    if shutil.which("agy") or shutil.which("antigravity") or any(d.is_dir() for d in antigravity_dirs):
         detected.append("Antigravity")
         shared = destination(home / ".agents" / "skills")
         old_shared = shared / PREVIOUS
@@ -194,6 +194,7 @@ def main():
         for native_root in (
             home / ".gemini" / "config" / "skills",
             home / ".gemini" / "antigravity-cli" / "skills",
+            home / ".gemini" / "antigravity" / "skills",
             home / ".gemini" / "skills",
         ):
             native = destination(native_root)
