@@ -8,31 +8,104 @@
   <link rel="stylesheet" href="/assets/app.css">
 </head>
 <body>
-  <header class="topbar">
-    <div class="topbar-inner">
-      <a class="brand" href="/" data-nav="/">
-        <span class="brand-mark" aria-hidden="true"></span>
-        <span class="brand-name">SessionDB</span>
-      </a>
-      <form class="topbar-search" id="global-search-form" role="search">
-        <input
-          id="global-search-input"
-          type="search"
-          placeholder="Search sessions and messages... (/)"
-          autocomplete="off"
-          spellcheck="false"
-        >
-      </form>
-      <div class="topbar-right">
-        <span class="status-pill" id="server-status" title="Upstream SessionDB server">
+  <div class="shell" id="shell">
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+    <aside class="sidebar" id="sidebar" aria-label="Sessions">
+      <div class="sidebar-top">
+        <a class="brand" href="/" data-nav="/" title="Home">
+          <span class="brand-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+              <path d="M12 2L14.8 9.2L22 12L14.8 14.8L12 22L9.2 14.8L2 12L9.2 9.2L12 2Z" fill="currentColor"/>
+            </svg>
+          </span>
+          <span class="brand-name">SessionDB</span>
+        </a>
+        <button type="button" class="icon-btn" id="sidebar-collapse-btn" title="Collapse sidebar (⌘\)" aria-label="Collapse sidebar">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="3"/>
+            <line x1="9" y1="3" x2="9" y2="21"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="sidebar-actions">
+        <a class="sidebar-nav-item" id="nav-home" href="/" data-nav="/">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7"/>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+          </svg>
+          <span>Search &amp; Home</span>
+          <kbd class="kbd">/</kbd>
+        </a>
+        <button type="button" class="sidebar-nav-item" id="sidebar-filters-toggle" aria-expanded="false">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="4" y1="6" x2="20" y2="6"/>
+            <line x1="7" y1="12" x2="17" y2="12"/>
+            <line x1="10" y1="18" x2="14" y2="18"/>
+          </svg>
+          <span>Filter sessions</span>
+          <span class="filter-dot" id="sidebar-filter-dot" hidden></span>
+        </button>
+        <div class="sidebar-filters" id="sidebar-filters" hidden>
+          <select id="filter-harness" aria-label="Filter by harness">
+            <option value="">All harnesses</option>
+            <option value="antigravity">Antigravity</option>
+            <option value="codex">Codex</option>
+            <option value="claude">Claude Code</option>
+            <option value="pi">Pi</option>
+          </select>
+          <select id="filter-member" aria-label="Filter by member" hidden>
+            <option value="">All members</option>
+          </select>
+          <select id="filter-device" aria-label="Filter by device" hidden>
+            <option value="">All devices</option>
+          </select>
+          <button type="button" class="text-btn" id="filter-reset-btn" hidden>Reset filters</button>
+        </div>
+      </div>
+
+      <div class="sidebar-scroll" id="sidebar-sessions" role="navigation" aria-label="Recent conversations">
+        <div class="sidebar-empty">Loading conversations…</div>
+      </div>
+
+      <div class="sidebar-footer">
+        <span class="status-inline" id="server-status" title="Upstream SessionDB server">
           <span class="status-dot"></span>
           <span class="status-label">Connecting…</span>
         </span>
-        <button type="button" class="icon-btn" id="theme-toggle" title="Cycle theme (Auto / Light / Dark)">Auto</button>
+        <button type="button" class="icon-btn theme-btn" id="theme-toggle" title="Theme: Dark / Light / Auto" aria-label="Toggle theme"></button>
       </div>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar" id="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn" id="sidebar-expand-btn" title="Open sidebar (⌘\)" aria-label="Open sidebar">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="3"/>
+              <line x1="9" y1="3" x2="9" y2="21"/>
+            </svg>
+          </button>
+          <div class="topbar-title-wrap" id="topbar-title-wrap"></div>
+        </div>
+        <div class="topbar-right" id="topbar-right"></div>
+      </header>
+
+      <main class="canvas" id="canvas" aria-live="polite">
+        <div class="canvas-inner" id="app"></div>
+      </main>
+
+      <button type="button" class="scroll-bottom-btn" id="scroll-bottom-btn" title="Scroll to bottom" aria-label="Scroll to bottom" hidden>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="12" y1="5" x2="12" y2="19"/>
+          <polyline points="19 12 12 19 5 12"/>
+        </svg>
+      </button>
     </div>
-  </header>
-  <main class="page" id="app" aria-live="polite"></main>
+  </div>
+
+  <div class="popover" id="popover" hidden></div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="/assets/app.js" defer></script>
 </body>
