@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/types", "crates/adapters", "crates/client", "crates/cli", "crates/server"]
+members = ["crates/types", "crates/adapters", "crates/client", "crates/viewer", "crates/cli", "crates/server"]
 resolver = "3"
 
 [workspace.package]
@@ -13,6 +13,7 @@ repository = "https://github.com/mitchwolfe1/sessiondb"
 sessiondb-types = { path = "crates/types" }
 sessiondb-adapters = { path = "crates/adapters" }
 sessiondb-client = { path = "crates/client" }
+sessiondb-viewer = { path = "crates/viewer" }
 anyhow = "1.0"
 async-trait = "0.1"
 aws-config = { version = "1", default-features = false, features = ["rt-tokio", "rustls", "default-https-client", "credentials-process"] }

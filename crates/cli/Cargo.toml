@@ -15,6 +15,7 @@ path = "src/main.rs"
 sessiondb-types.workspace = true
 sessiondb-client.workspace = true
 sessiondb-adapters.workspace = true
+sessiondb-viewer.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 chrono.workspace = true

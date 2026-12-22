@@ -25,3 +25,8 @@ reconcile_interval_seconds = 60
 upload_concurrency = 4
 # Optional launch-directory exclusions on this workstation
 # exclude_dirs = ["~/personal", "~/work/confidential"]
+
+# Local read-only browser viewer served by `sessiondb sync --watch` and `sessiondb viewer`
+# [viewer]
+# enabled = true
+# port = 6768

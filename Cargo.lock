@@ -2538,6 +2538,7 @@ dependencies = [
  "sessiondb-adapters",
  "sessiondb-client",
  "sessiondb-types",
+ "sessiondb-viewer",
  "sha2 0.10.9",
  "sqlx",
  "tar",
@@ -2606,6 +2607,24 @@ dependencies = [
  "chrono",
  "serde",
  "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "sessiondb-viewer"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "chrono",
+ "http 1.5.0",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sessiondb-client",
+ "sessiondb-types",
+ "tokio",
+ "url",
  "uuid",
 ]
 

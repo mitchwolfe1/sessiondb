@@ -8,7 +8,7 @@
 | --- | --- |
 | Collection | Codex, Claude Code, Pi and Antigravity backfill, one-shot sync, watch mode, Linux and macOS login services, saved snapshots and per-file recovery. [Sync](sync.md) |
 | Storage | PostgreSQL catalog, immutable S3 originals and artifacts, preserved rewrites, range reads and orphan cleanup. Unsupported records reject the whole file before storage. [Data model](data-model.md) |
-| Reading | Session lists, messages, branches, subagent and inherited-history references, full content and native ZIP exports. [CLI](cli.md#everyday-use) |
+| Reading | Session lists, messages, branches, subagent and inherited-history references, full content, native ZIP exports and a read-only loopback browser viewer served by `sync --watch` and `sessiondb viewer`. [CLI](cli.md#everyday-use) |
 | Search | PostgreSQL keyword search, optional pgvector semantic and hybrid search, member/device filters and citations. `--open-first` opens the first hit on its branch and quotes a linked later user reply when available. [Search guide](search-and-embeddings.md) |
 | Team access | One shared key, per-server saved credentials, source member and device labels. [Team setup](cli.md#set-up-a-teammate) |
 | Distribution | Native client archives, checksums and sync-time updates for the binary, skill and managed harness instructions. [Release procedure](development.md#release-the-client) |

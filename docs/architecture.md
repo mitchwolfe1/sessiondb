@@ -20,6 +20,7 @@ flowchart LR
 | `sessiondb-types` | Public resources, requests, responses and API errors. |
 | `sessiondb-adapters` | Harness discovery metadata and native record normalization. |
 | `sessiondb-client` | Async HTTP, bearer authentication, multipart uploads, downloads and pagination. |
+| `sessiondb-viewer` | Read-only loopback web viewer serving HTML transcripts and search over `sessiondb-client`. |
 | `sessiondb-cli` | User commands, source selection, snapshots, checkpoints and background sync. |
 | `sessiondb-server` | Authenticated API, ingestion, catalog reads, storage, search and cleanup. |
 

@@ -1898,12 +1898,19 @@ async fn search_indexes_full_exchange_text_and_only_the_selected_branch() {
         combined.as_object_mut().unwrap().remove("first_followup"),
         Some(json!({"status":"unknown"}))
     );
-    assert_eq!(combined, serde_json::to_value(&shared).unwrap());
+    let expected_viewer_url = sessiondb_viewer::message_url(
+        sessiondb_viewer::DEFAULT_PORT,
+        hit.message_id,
+        Some(hit.leaf_id),
+    );
+    let mut expected_shared = serde_json::to_value(&shared).unwrap();
+    expected_shared["data"][0]["url"] = json!(expected_viewer_url);
+    assert_eq!(combined, expected_shared);
     let opened_text = cli(&server, root.path(), &["search", "--open-first", "amber"]).await;
     assert!(opened_text.status.success());
     let text = String::from_utf8(opened_text.stdout).unwrap();
     assert!(
-        text.contains(&hit.url)
+        text.contains(&expected_viewer_url)
             && text.contains(&format!(
                 "> {} [{}]",
                 context.data[0].role, context.anchor_id
@@ -2135,7 +2142,10 @@ async fn verify_later_replies(server: &Server, api: &Client, root: &std::path::P
                 followup["excerpt"],
                 "The spreadsheet is still missing the totals."
             );
-            assert_eq!(followup["url"], format!("{}/v1/messages/{id}", server.url));
+            assert_eq!(
+                followup["url"],
+                sessiondb_viewer::message_url(sessiondb_viewer::DEFAULT_PORT, id, None)
+            );
             assert!(
                 !page["first_context"]["data"]
                     .as_array()
@@ -2148,8 +2158,8 @@ async fn verify_later_replies(server: &Server, api: &Client, root: &std::path::P
     let result = cli(server, root, &["search", "--open-first", "ochreledger"]).await;
     let output = String::from_utf8(result.stdout).unwrap();
     assert!(output.contains(&format!(
-        "Later user reply  {}/v1/messages/{id}",
-        server.url
+        "Later user reply  {}",
+        sessiondb_viewer::message_url(sessiondb_viewer::DEFAULT_PORT, id, None)
     )));
     assert!(output.contains("The spreadsheet is still missing the totals."));
 }

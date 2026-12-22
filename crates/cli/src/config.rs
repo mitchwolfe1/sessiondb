@@ -20,6 +20,8 @@ pub struct FileConfig {
     pub sources: Vec<ConfiguredSource>,
     pub project_rules: Vec<ProjectRule>,
     pub sync: SyncOptions,
+    #[serde(skip_serializing_if = "ViewerOptions::is_default")]
+    pub viewer: ViewerOptions,
 }
 #[derive(PartialEq, Eq, Serialize)]
 pub struct ConfiguredSource {
@@ -39,6 +41,7 @@ struct StoredConfig {
     sources: Vec<StoredSource>,
     project_rules: Vec<ProjectRule>,
     sync: SyncOptions,
+    viewer: ViewerOptions,
     current_context: Option<String>,
     contexts: BTreeMap<String, LegacyContext>,
 }
@@ -96,6 +99,43 @@ pub struct SyncOptions {
 // Keep default configs readable by clients that predate automatic updates.
 fn is_true(value: &bool) -> bool {
     *value
+}
+
+fn is_default_viewer_port(port: &u16) -> bool {
+    *port == sessiondb_viewer::DEFAULT_PORT
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ViewerOptions {
+    #[serde(skip_serializing_if = "is_true")]
+    pub enabled: bool,
+    #[serde(skip_serializing_if = "is_default_viewer_port")]
+    pub port: u16,
+}
+
+impl Default for ViewerOptions {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            port: sessiondb_viewer::DEFAULT_PORT,
+        }
+    }
+}
+
+impl ViewerOptions {
+    pub fn is_default(&self) -> bool {
+        self.enabled && self.port == sessiondb_viewer::DEFAULT_PORT
+    }
+
+    pub fn base_url(&self) -> Option<String> {
+        self.enabled.then(|| sessiondb_viewer::base_url(self.port))
+    }
+
+    pub fn message_url(&self, message_id: Uuid, leaf_id: Option<Uuid>) -> Option<String> {
+        self.enabled
+            .then(|| sessiondb_viewer::message_url(self.port, message_id, leaf_id))
+    }
 }
 impl Default for SyncOptions {
     fn default() -> Self {
@@ -200,6 +240,9 @@ pub async fn load(
             }
         }
     }
+    if stored.viewer.port == 0 {
+        bail!("viewer.port must be between 1 and 65535");
+    }
     Ok(FileConfig {
         server,
         api_keys: normalize_entries(stored.api_keys, "API key")?,
@@ -208,6 +251,7 @@ pub async fn load(
         sources,
         project_rules: stored.project_rules,
         sync: stored.sync,
+        viewer: stored.viewer,
     })
 }
 
@@ -567,5 +611,27 @@ root="/fixture/codex"
             assert!(!result.err().unwrap().to_string().contains("secret"));
             assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
         }
+    }
+
+    #[tokio::test]
+    async fn viewer_options_default_omit_from_toml_and_validate_port() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let cfg = FileConfig::default();
+        assert!(cfg.viewer.enabled);
+        assert_eq!(cfg.viewer.port, sessiondb_viewer::DEFAULT_PORT);
+        save(&path, &cfg).unwrap();
+        let written = std::fs::read_to_string(&path).unwrap();
+        assert!(!written.contains("[viewer]"));
+
+        std::fs::write(&path, "[viewer]\nenabled = false\nport = 7001\n").unwrap();
+        let loaded = load(&path, dir.path(), None).await.unwrap();
+        assert!(!loaded.viewer.enabled);
+        assert_eq!(loaded.viewer.port, 7001);
+        assert_eq!(loaded.viewer.base_url(), None);
+        assert_eq!(loaded.viewer.message_url(Uuid::new_v4(), None), None);
+
+        std::fs::write(&path, "[viewer]\nport = 0\n").unwrap();
+        assert!(load(&path, dir.path(), None).await.is_err());
     }
 }

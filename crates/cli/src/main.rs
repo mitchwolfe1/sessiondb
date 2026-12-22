@@ -95,6 +95,13 @@ enum Command {
         #[command(subcommand)]
         command: Option<SyncCommand>,
     },
+    /// Serve the local browser viewer for sessions and messages.
+    #[command(visible_alias = "ui")]
+    Viewer {
+        /// Loopback port for the local viewer (overrides config).
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
+        port: Option<u16>,
+    },
     Status,
     Config {
         #[command(subcommand)]
@@ -634,7 +641,11 @@ fn clean(text: &str) -> String {
         })
         .collect()
 }
-fn show_message(out: &mut dyn Write, m: &Message) -> io::Result<()> {
+fn show_message(
+    out: &mut dyn Write,
+    m: &Message,
+    viewer: &config::ViewerOptions,
+) -> io::Result<()> {
     writeln!(out, "{} [{}]", m.role, m.id)?;
     for block in &m.content {
         match block {
@@ -660,7 +671,8 @@ fn show_message(out: &mut dyn Write, m: &Message) -> io::Result<()> {
             "[Content shortened; use sessiondb messages content {}]",
             m.id
         )?;
-        if let Some(url) = &m.content_url {
+        let display_url = viewer.message_url(m.id, None);
+        if let Some(url) = display_url.as_deref().or(m.content_url.as_deref()) {
             write!(out, " {}", clean(url))?;
         }
         writeln!(out)?;
@@ -668,12 +680,16 @@ fn show_message(out: &mut dyn Write, m: &Message) -> io::Result<()> {
     writeln!(out)
 }
 
-fn show_context(out: &mut dyn Write, context: &MessageContext) -> io::Result<()> {
+fn show_context(
+    out: &mut dyn Write,
+    context: &MessageContext,
+    viewer: &config::ViewerOptions,
+) -> io::Result<()> {
     for message in &context.data {
         if message.id == context.anchor_id {
             write!(out, "> ")?;
         }
-        show_message(out, message)?;
+        show_message(out, message, viewer)?;
     }
     for child in &context.branch_choices {
         writeln!(out, "Continue with --leaf {child}")?;
@@ -765,7 +781,8 @@ async fn run(args: &Cli) -> Result<()> {
             });
             let mut value = json!({"config_path":args.config,"state_path":args.state_dir,"server":selected,
                 "member":selected.as_ref().and_then(|url| config.members.get(url)), "device_label": config.device_label,
-                "api_key":has_key.then_some("[redacted]"),"sources":config.sources,"sync":config.sync});
+                "api_key":has_key.then_some("[redacted]"),"sources":config.sources,"sync":config.sync,
+                "viewer":{"enabled":config.viewer.enabled,"port":config.viewer.port,"url":config.viewer.base_url()}});
             value["sync"]["auto_update"] = config.sync.auto_update.into();
             value["sync"]["exclude_dirs"] = json!(&config.sync.exclude_dirs);
             emit(args, &value, |out| {
@@ -810,6 +827,43 @@ async fn run(args: &Cli) -> Result<()> {
             if args.verbose > 0 {
                 eprintln!("Using {target}");
             }
+            let (mut viewer_client, _viewer_stop) = if *watch && config.viewer.enabled {
+                match sessiondb_viewer::BoundViewer::bind(config.viewer.port, client.clone()).await
+                {
+                    Ok(bound) => {
+                        let handle = bound.client_handle();
+                        let url = bound.url();
+                        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+                        let quiet = args.quiet;
+                        tokio::spawn(async move {
+                            if let Err(error) = bound
+                                .serve(async move {
+                                    let _ = stop_rx.await;
+                                })
+                                .await
+                                && !quiet
+                            {
+                                eprintln!("Local viewer stopped: {error:#}");
+                            }
+                        });
+                        if !args.quiet {
+                            eprintln!("Local viewer listening at {url}");
+                        }
+                        (Some(handle), Some(stop_tx))
+                    }
+                    Err(error) => {
+                        if !args.quiet {
+                            eprintln!(
+                                "Local viewer unavailable on 127.0.0.1:{}: {error:#}",
+                                config.viewer.port
+                            );
+                        }
+                        (None, None)
+                    }
+                }
+            } else {
+                (None, None)
+            };
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             let mut updater = None;
             let mut watched_files = HashMap::new();
@@ -829,6 +883,9 @@ async fn run(args: &Cli) -> Result<()> {
                         if updated_key != key {
                             client = Client::new(&target, updated_key.clone(), timeout)?;
                             key = updated_key;
+                            if let Some(handle) = &mut viewer_client {
+                                *handle.write().await = client.clone();
+                            }
                         }
                     }
                     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -954,6 +1011,39 @@ async fn run(args: &Cli) -> Result<()> {
                 tokio::select! { _=tokio::time::sleep(Duration::from_secs(config.sync.reconcile_interval_seconds.max(1)))=>{},signal=&mut shutdown=>return Err(signal?.into()) }
             }
         }
+        Command::Viewer { port } => {
+            let config = load_config(args).await?;
+            let client = client_for(args, &config)?;
+            let listen_port = port.unwrap_or(config.viewer.port);
+            let server_url = client.server().to_owned();
+            let bound = sessiondb_viewer::BoundViewer::bind(listen_port, client).await?;
+            let viewer_url = bound.url();
+            emit(
+                args,
+                &json!({"url": viewer_url, "server": server_url}),
+                |out| {
+                    writeln!(
+                        out,
+                        "SessionDB viewer listening at {viewer_url} ({server_url})"
+                    )
+                },
+            )?;
+            let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+            let serve = bound.serve(async move {
+                let _ = stop_rx.await;
+            });
+            tokio::pin!(serve);
+            let shutdown = sync_shutdown();
+            tokio::pin!(shutdown);
+            tokio::select! {
+                result = &mut serve => result?,
+                signal = &mut shutdown => {
+                    let _ = signal?;
+                    let _ = stop_tx.send(());
+                    let _ = serve.await;
+                }
+            }
+        }
         Command::Sessions { command } => {
             let config = load_config(args).await?;
             let client = client_for(args, &config)?;
@@ -1044,7 +1134,7 @@ async fn run(args: &Cli) -> Result<()> {
                     }
                     emit(args, &value, |out| {
                         for m in &value.data {
-                            show_message(out, m)?;
+                            show_message(out, m, &config.viewer)?;
                         }
                         Ok(())
                     })?;
@@ -1213,6 +1303,21 @@ async fn run(args: &Cli) -> Result<()> {
                 result.first_followup = Some(followup::for_hit(&client, hit, &context).await);
                 result.first_context = Some(context);
             }
+            if config.viewer.enabled {
+                for hit in &mut result.page.data {
+                    if let Some(url) = config.viewer.message_url(hit.message_id, Some(hit.leaf_id))
+                    {
+                        hit.url = url;
+                    }
+                }
+                if let Some(followup::Followup::LaterUserReply {
+                    message_id, url, ..
+                }) = &mut result.first_followup
+                    && let Some(viewer_url) = config.viewer.message_url(*message_id, None)
+                {
+                    *url = viewer_url;
+                }
+            }
             emit(args, &result, |out| {
                 for (index, hit) in result.page.data.iter().enumerate() {
                     writeln!(
@@ -1236,7 +1341,7 @@ async fn run(args: &Cli) -> Result<()> {
                         && let Some(context) = &result.first_context
                     {
                         writeln!(out, "Original exchange")?;
-                        show_context(out, context)?;
+                        show_context(out, context, &config.viewer)?;
                         match &result.first_followup {
                             Some(followup::Followup::LaterUserReply {
                                 message_id,
@@ -1273,7 +1378,8 @@ async fn run(args: &Cli) -> Result<()> {
             })?;
         }
         Command::Messages { command } => {
-            let client = client_for(args, &load_config(args).await?)?;
+            let config = load_config(args).await?;
+            let client = client_for(args, &config)?;
             match command {
                 MessageCommand::Show {
                     id,
@@ -1286,7 +1392,9 @@ async fn run(args: &Cli) -> Result<()> {
                     let width = context.or((before.is_some() || after.is_some()).then_some(0));
                     if width.is_none() && leaf.is_none() {
                         let message = client.message(*id).await?;
-                        return emit(args, &message, |out| show_message(out, &message));
+                        return emit(args, &message, |out| {
+                            show_message(out, &message, &config.viewer)
+                        });
                     }
                     let context = client
                         .read_around(
@@ -1298,7 +1406,9 @@ async fn run(args: &Cli) -> Result<()> {
                             },
                         )
                         .await?;
-                    emit(args, &context, |out| show_context(out, &context))?;
+                    emit(args, &context, |out| {
+                        show_context(out, &context, &config.viewer)
+                    })?;
                 }
                 MessageCommand::Content { id } => {
                     let value = client.content(*id).await?;
@@ -1318,7 +1428,16 @@ async fn run(args: &Cli) -> Result<()> {
         Command::Status => {
             let config = load_config(args).await?;
             let client = client_for(args, &config)?;
-            let value = json!({"server":client.server(),"info":client.info().await?,"sync":sync_status(&LocalState::open(&args.state_dir).await?).await?});
+            let value = json!({
+                "server": client.server(),
+                "info": client.info().await?,
+                "sync": sync_status(&LocalState::open(&args.state_dir).await?).await?,
+                "viewer": {
+                    "enabled": config.viewer.enabled,
+                    "port": config.viewer.port,
+                    "url": config.viewer.base_url(),
+                }
+            });
             emit(args, &value, |out| {
                 writeln!(
                     out,
@@ -1569,5 +1688,13 @@ mod connection_cli_tests {
         assert!(
             Cli::try_parse_from(["sessiondb", "connect", "http://host", "--name", "old"]).is_err()
         );
+        let viewer = Cli::try_parse_from(["sessiondb", "viewer", "--port", "7777"]).unwrap();
+        assert!(matches!(
+            viewer.command,
+            Command::Viewer { port: Some(7777) }
+        ));
+        let alias = Cli::try_parse_from(["sessiondb", "ui"]).unwrap();
+        assert!(matches!(alias.command, Command::Viewer { port: None }));
+        assert!(Cli::try_parse_from(["sessiondb", "viewer", "--port", "0"]).is_err());
     }
 }

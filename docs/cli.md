@@ -71,10 +71,11 @@ The watcher runs at login on Linux and macOS and checks for client updates on ea
 | Inspect a session | `sessiondb sessions show SESSION_ID` |
 | Read messages in order | `sessiondb sessions messages SESSION_ID --json` |
 | Export original files | `sessiondb sessions export SESSION_ID --format native --output session.zip` |
+| Open the local browser viewer | `sessiondb viewer` (or `sessiondb ui`) |
 
 Search and session lists accept `--member HANDLE`, `--device LABEL`, `--mine` (your member across devices) and `--local` (your member and device). `sessiondb config show --json` shows the active labels.
 
-Search returns three excerpts by default. Hybrid mode requires an enabled embedding profile. Each hit includes a message URL and a `show_command` for its branch. `--open-first` displays the first original with up to two messages on each side. For the opened exchange it also identifies a linked later user reply or prints “Outcome unknown.” In JSON, `first_context` and `first_followup` appear only when requested and a hit exists. Use `--limit` and `--cursor` for more results. [Search modes and filters](search-and-embeddings.md)
+Search returns three excerpts by default. Hybrid mode requires an enabled embedding profile. Each hit includes a message URL and a `show_command` for its branch. When the local viewer is enabled (the default), CLI search and follow-up citations point to `http://127.0.0.1:6768/messages/MESSAGE_ID` (served automatically by `sessiondb sync --watch` and `sessiondb viewer`). `--open-first` displays the first original with up to two messages on each side. For the opened exchange it also identifies a linked later user reply or prints “Outcome unknown.” In JSON, `first_context` and `first_followup` appear only when requested and a hit exists. Use `--limit` and `--cursor` for more results. [Search modes and filters](search-and-embeddings.md)
 
 `sessiondb messages show MESSAGE_ID` reads one message. Add `-C N` for both sides, `-B N` for earlier messages or `-A N` for later ones (0–50 each). A direction overrides `-C` on that side. Used alone, it sets the opposite side to zero. At a fork, select a returned child with `--leaf ID`. Passing only `--leaf` opens two messages on each side. `>` marks the anchor. Use `sessiondb messages content MESSAGE_ID` for full content.
 
@@ -94,6 +95,7 @@ On Linux the config file is `$XDG_CONFIG_HOME/sessiondb/config.toml`, defaulting
 - `--server` or `SESSIONDB_URL` selects a server for one invocation. Each source and installed watcher keeps its own destination. [Older connection configs](decisions/0020-connect-by-url.md)
 - `SESSIONDB_API_KEY` overrides the saved key. An empty override fails authentication. `connect URL --key-stdin` reads a replacement from standard input and takes precedence over the environment. Remove the origin's `[api_keys]` entry to forget its saved key.
 - `[sync]` controls `reconcile_interval_seconds` (default 60), `upload_concurrency` and `auto_update`. Client v0.4.0 adds `exclude_dirs`. Local SQLite state tracks registrations, pending snapshots and per-file checkpoints. [Sync recovery](sync.md#disconnects-and-version-conflicts)
+- `[viewer]` controls `enabled` (default `true`) and `port` (default `6768`). When enabled, `sessiondb sync --watch` serves a read-only loopback web viewer at `http://127.0.0.1:<port>` using the configured server credentials, and CLI search citations emit viewer URLs. Set `enabled = false` to disable the local viewer and emit raw server API URLs instead.
 
 ## Output and exit codes
 
