@@ -1,6 +1,6 @@
 ---
 name: sessiondb
-description: Look up and cite earlier coding-agent sessions when prior work could be useful, including team procedures, workstation setup, decisions and preferences.
+description: Look up living topical documents and cite earlier coding-agent sessions when prior work could be useful, including recurring workflows, team procedures, workstation setup, decisions and preferences.
 ---
 
 # Search past work with SessionDB

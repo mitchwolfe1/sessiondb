@@ -79,6 +79,7 @@ class HarnessInstallTest(unittest.TestCase):
         self.install()
         guide = self.home / ".gemini/config/AGENTS.md"
         self.assertIn(START, guide.read_bytes())
+        self.assertIn(b"sessiondb docs list", guide.read_bytes())
         self.assertEqual((self.home / ".agents" / SKILL).read_bytes(), BUNDLED)
         self.assertIn("already up to date", self.install().stdout)
 
