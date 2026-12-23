@@ -701,7 +701,29 @@ async fn synthesize_and_save_topic(
     trigger: RevisionTrigger,
     change_note: &str,
 ) -> Result<bool> {
-    let all_msg_ids = collect_summary_message_ids(sessions);
+    let sampled: Vec<&SessionSummary> = if sessions.len() <= 40 {
+        sessions.to_vec()
+    } else {
+        // Keep earliest 5, latest 20, and 15 evenly spaced across the middle so huge batch
+        // topics stay focused and well within synthesis context while recording all memberships.
+        let n = sessions.len();
+        let mut indices = std::collections::BTreeSet::new();
+        for i in 0..5 {
+            indices.insert(i);
+        }
+        let mid_start = 5;
+        let mid_end = n - 20;
+        for k in 0..15 {
+            let idx = mid_start + (k * (mid_end - mid_start)) / 15;
+            indices.insert(idx);
+        }
+        for i in (n - 20)..n {
+            indices.insert(i);
+        }
+        indices.into_iter().map(|i| sessions[i]).collect()
+    };
+
+    let all_msg_ids = collect_summary_message_ids(&sampled);
     let excerpts = load_message_excerpts(&state.pool, &all_msg_ids).await?;
     let mut valid_ids: HashSet<Uuid> = excerpts.keys().copied().collect();
     if let Some(old) = existing_md {
@@ -720,13 +742,22 @@ async fn synthesize_and_save_topic(
         .iter()
         .map(|(sl, t, sc)| format!("- `[[{sl}]]` — **{t}**: {sc}"))
         .collect();
-    let session_blocks: Vec<String> = sessions
+    let session_blocks: Vec<String> = sampled
         .iter()
         .map(|s| format_summary_for_synthesis(s, &excerpts))
         .collect();
 
+    let sampling_note = if sampled.len() < sessions.len() {
+        format!(
+            " (showing {} representative sessions chronologically out of {} total)",
+            sampled.len(),
+            sessions.len()
+        )
+    } else {
+        String::new()
+    };
     let mut prompt = format!(
-        "Target Document:\n- Slug: {slug}\n- Title: {title}\n- Canonical Scope: {scope}\n- Session count: {}\n\n--- SIBLING TOPIC DIRECTORY ---\n{}\n",
+        "Target Document:\n- Slug: {slug}\n- Title: {title}\n- Canonical Scope: {scope}\n- Session count: {}{sampling_note}\n\n--- SIBLING TOPIC DIRECTORY ---\n{}\n",
         sessions.len(),
         dir_lines.join("\n")
     );
@@ -837,7 +868,7 @@ async fn run_bootstrap(
             profile,
             prompts::BOOTSTRAP_ROUTE_SYSTEM,
             &lines.join("\n"),
-            6144,
+            16384,
             Some(0.2),
         )
         .await?;
@@ -1216,7 +1247,7 @@ async fn run_slow(
             profile,
             prompts::WEEKLY_EVOLUTION_SYSTEM,
             &prompt,
-            8192,
+            16384,
             Some(0.2),
         )
         .await?;

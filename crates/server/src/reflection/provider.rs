@@ -38,28 +38,51 @@ impl ReflectionClient {
         max_tokens: u32,
         temperature_override: Option<f32>,
     ) -> Result<String> {
-        let mut payload = json!({
-            "model": config.model,
-            "messages": [
-                { "role": "system", "content": system },
-                { "role": "user", "content": user },
-            ],
-            "temperature": temperature_override.unwrap_or(config.temperature),
-            "max_tokens": max_tokens,
-            "stream": false,
-        });
-        if let Some(effort) = config
-            .reasoning_effort
-            .as_deref()
-            .filter(|v| !v.trim().is_empty())
-        {
-            payload["reasoning_effort"] = json!(effort);
-        }
+        self.chat_with_mode(
+            config,
+            system,
+            user,
+            max_tokens,
+            temperature_override,
+            false,
+        )
+        .await
+    }
 
+    async fn chat_with_mode(
+        &self,
+        config: &ReflectionConfig,
+        system: &str,
+        user: &str,
+        max_tokens: u32,
+        temperature_override: Option<f32>,
+        mut json_mode: bool,
+    ) -> Result<String> {
         let endpoint = format!("{}/chat/completions", config.base_url_str());
         let timeout = Duration::from_secs(u64::from(config.timeout_seconds));
 
         for attempt in 0..3 {
+            let mut payload = json!({
+                "model": config.model,
+                "messages": [
+                    { "role": "system", "content": system },
+                    { "role": "user", "content": user },
+                ],
+                "temperature": temperature_override.unwrap_or(config.temperature),
+                "max_tokens": max_tokens,
+                "stream": false,
+            });
+            if let Some(effort) = config
+                .reasoning_effort
+                .as_deref()
+                .filter(|v| !v.trim().is_empty())
+            {
+                payload["reasoning_effort"] = json!(effort);
+            }
+            if json_mode {
+                payload["response_format"] = json!({ "type": "json_object" });
+            }
+
             let mut request = self.0.post(&endpoint).json(&payload);
             if let Some(auth) = credential() {
                 request = request.header(reqwest::header::AUTHORIZATION, auth);
@@ -82,6 +105,11 @@ impl ReflectionClient {
             };
 
             let status = response.status();
+            if json_mode && matches!(status.as_u16(), 400 | 422) && attempt < 2 {
+                tracing::warn!(%status, "reflection provider rejected response_format json_object; retrying without it");
+                json_mode = false;
+                continue;
+            }
             if matches!(status.as_u16(), 429 | 500 | 502 | 503 | 504) && attempt < 2 {
                 tracing::warn!(%status, attempt, "reflection provider transient error; retrying");
                 tokio::time::sleep(Duration::from_secs(2 * (attempt + 1))).await;
@@ -119,7 +147,8 @@ impl ReflectionClient {
         unreachable!("bounded retry loop returns on final attempt")
     }
 
-    /// Request a JSON object from the reflection provider, retrying once on malformed JSON.
+    /// Request a JSON object from the reflection provider, using `response_format: json_object`
+    /// (with automatic fallback if unsupported) and retrying once on malformed JSON.
     pub(crate) async fn chat_json(
         &self,
         config: &ReflectionConfig,
@@ -131,12 +160,17 @@ impl ReflectionClient {
         let mut last_err = None;
         for attempt in 0..2 {
             let content = self
-                .chat(config, system, user, max_tokens, temperature_override)
+                .chat_with_mode(config, system, user, max_tokens, temperature_override, true)
                 .await?;
             match super::extract_json_value(&content) {
                 Ok(value) => return Ok(value),
                 Err(err) => {
-                    tracing::warn!(%err, attempt, "reflection JSON decode failed; retrying");
+                    tracing::warn!(
+                        %err,
+                        attempt,
+                        content_len = content.len(),
+                        "reflection JSON decode failed; retrying"
+                    );
                     last_err = Some(err);
                 }
             }
