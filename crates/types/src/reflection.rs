@@ -355,6 +355,8 @@ pub struct ReflectionRunRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lookback_days: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until_days: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idle_minutes: Option<u32>,
     #[serde(default)]
     pub wait: bool,

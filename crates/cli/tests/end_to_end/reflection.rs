@@ -223,6 +223,7 @@ async fn reflection_bootstrap_fast_patch_and_weekly_cross_cutting_graph() {
         api.trigger_reflection_run(&ReflectionRunRequest {
             mode: ReflectionMode::Bootstrap,
             lookback_days: Some(30),
+            until_days: None,
             idle_minutes: Some(0),
             wait: true,
         })
@@ -248,6 +249,7 @@ async fn reflection_bootstrap_fast_patch_and_weekly_cross_cutting_graph() {
         .trigger_reflection_run(&ReflectionRunRequest {
             mode: ReflectionMode::Bootstrap,
             lookback_days: Some(30),
+            until_days: None,
             idle_minutes: Some(0),
             wait: true,
         })
@@ -277,6 +279,7 @@ async fn reflection_bootstrap_fast_patch_and_weekly_cross_cutting_graph() {
         .trigger_reflection_run(&ReflectionRunRequest {
             mode: ReflectionMode::Fast,
             lookback_days: Some(30),
+            until_days: None,
             idle_minutes: Some(0),
             wait: true,
         })
@@ -293,6 +296,7 @@ async fn reflection_bootstrap_fast_patch_and_weekly_cross_cutting_graph() {
         .trigger_reflection_run(&ReflectionRunRequest {
             mode: ReflectionMode::Slow,
             lookback_days: Some(30),
+            until_days: None,
             idle_minutes: Some(0),
             wait: true,
         })

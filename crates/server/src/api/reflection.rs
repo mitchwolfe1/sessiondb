@@ -99,6 +99,14 @@ pub(super) async fn trigger_run(
             "lookback_days must be between 1 and 365.",
         ));
     }
+    if let Some(u) = request.until_days
+        && u > 365
+    {
+        return Err(ApiError::bad(
+            "invalid_request",
+            "until_days must be between 0 and 365.",
+        ));
+    }
     if let Some(m) = request.idle_minutes
         && m > 1440
     {
@@ -113,6 +121,15 @@ pub(super) async fn trigger_run(
             "Add and enable a [reflection] section in server.toml before running reflection.",
         ));
     };
+    let effective_lookback = request.lookback_days.unwrap_or(cfg.lookback_days);
+    if let Some(u) = request.until_days
+        && u >= effective_lookback
+    {
+        return Err(ApiError::bad(
+            "invalid_request",
+            "until_days must be less than lookback_days.",
+        ));
+    }
 
     let (initial_run, handle) = match reflection::start_run(state, cfg, request.clone()).await {
         Ok(started) => started,

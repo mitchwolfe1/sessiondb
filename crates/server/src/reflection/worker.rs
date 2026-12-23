@@ -230,18 +230,31 @@ pub(crate) async fn execute_run(
         .map_err(|err| anyhow!("reflection task panicked: {err}"))?
 }
 
-/// Digest all settled sessions in the lookback window that are missing or behind their latest message sequence.
+fn resolve_window(
+    profile: &ReflectionConfig,
+    request: &ReflectionRunRequest,
+) -> (DateTime<Utc>, DateTime<Utc>) {
+    let now = Utc::now();
+    let lookback = request.lookback_days.unwrap_or(profile.lookback_days);
+    let idle = request.idle_minutes.unwrap_or(profile.idle_minutes);
+    let since = now - ChronoDuration::days(i64::from(lookback));
+    let settled = now - ChronoDuration::minutes(i64::from(idle));
+    let until = match request.until_days.filter(|&d| d > 0) {
+        Some(d) => (now - ChronoDuration::days(i64::from(d))).min(settled),
+        None => settled,
+    };
+    (since, until)
+}
+
+/// Digest all settled sessions in the time window that are missing or behind their latest message sequence.
 async fn digest_pending_sessions(
     state: &Arc<AppState>,
     profile: &ReflectionConfig,
-    lookback_days: u32,
-    idle_minutes: u32,
+    since: DateTime<Utc>,
+    settled_before: DateTime<Utc>,
     max_sessions: i64,
     run_id: Uuid,
 ) -> Result<Vec<SessionSummary>> {
-    let since = Utc::now() - ChronoDuration::days(i64::from(lookback_days));
-    let settled_before = Utc::now() - ChronoDuration::minutes(i64::from(idle_minutes));
-
     let candidates = sqlx::query(
         "SELECT s.id, s.title, s.harness, s.recorded_cwd, s.updated_at, s.relations,
                 src.member, src.device_label,
@@ -562,15 +575,16 @@ pub(crate) fn summary_from_row(row: &sqlx::postgres::PgRow) -> sqlx::Result<Sess
 
 async fn load_recent_summaries(
     pool: &PgPool,
-    lookback_days: u32,
+    since: DateTime<Utc>,
+    until: DateTime<Utc>,
 ) -> sqlx::Result<Vec<SessionSummary>> {
-    let since = Utc::now() - ChronoDuration::days(i64::from(lookback_days));
     let rows = sqlx::query(
         "SELECT * FROM session_summaries
-         WHERE NOT skipped AND source_updated_at >= $1
+         WHERE NOT skipped AND source_updated_at >= $1 AND source_updated_at <= $2
          ORDER BY source_updated_at ASC",
     )
     .bind(since)
+    .bind(until)
     .fetch_all(pool)
     .await?;
     rows.iter().map(summary_from_row).collect()
@@ -813,7 +827,7 @@ async fn synthesize_and_save_topic(
         change_note,
         trigger,
         &sids,
-        true,
+        existing_md.is_none(),
     )
     .await?;
     Ok(created)
@@ -825,11 +839,9 @@ async fn run_bootstrap(
     request: &ReflectionRunRequest,
     run_id: Uuid,
 ) -> Result<(usize, usize, usize, String)> {
-    let lookback = request.lookback_days.unwrap_or(profile.lookback_days);
-    let idle = request.idle_minutes.unwrap_or(profile.idle_minutes);
-    let newly_digested =
-        digest_pending_sessions(state, profile, lookback, idle, 400, run_id).await?;
-    let summaries = load_recent_summaries(&state.pool, lookback).await?;
+    let (since, until) = resolve_window(profile, request);
+    let newly_digested = digest_pending_sessions(state, profile, since, until, 500, run_id).await?;
+    let summaries = load_recent_summaries(&state.pool, since, until).await?;
     if summaries.is_empty() {
         return Ok((
             newly_digested.len(),
@@ -970,10 +982,8 @@ async fn run_fast(
     request: &ReflectionRunRequest,
     run_id: Uuid,
 ) -> Result<(usize, usize, usize, String)> {
-    let lookback = request.lookback_days.unwrap_or(profile.lookback_days);
-    let idle = request.idle_minutes.unwrap_or(profile.idle_minutes);
-    let newly_digested =
-        digest_pending_sessions(state, profile, lookback, idle, 50, run_id).await?;
+    let (since, until) = resolve_window(profile, request);
+    let newly_digested = digest_pending_sessions(state, profile, since, until, 50, run_id).await?;
     if newly_digested.is_empty() {
         return Ok((0, 0, 0, "No newly settled sessions to reflect.".into()));
     }
@@ -1152,12 +1162,11 @@ async fn run_slow(
     request: &ReflectionRunRequest,
     run_id: Uuid,
 ) -> Result<(usize, usize, usize, String)> {
-    let lookback = request.lookback_days.unwrap_or(profile.lookback_days);
-    let idle = request.idle_minutes.unwrap_or(profile.idle_minutes);
+    let (since, until) = resolve_window(profile, request);
     let _newly_digested =
-        digest_pending_sessions(state, profile, lookback, idle, 400, run_id).await?;
+        digest_pending_sessions(state, profile, since, until, 500, run_id).await?;
 
-    let summaries = load_recent_summaries(&state.pool, lookback).await?;
+    let summaries = load_recent_summaries(&state.pool, since, until).await?;
     if summaries.is_empty() {
         return Ok((
             0,
@@ -1271,79 +1280,128 @@ async fn run_slow(
         }
     }
 
-    let mut created_count = 0usize;
-    let mut updated_count = 0usize;
+    let semaphore = Arc::new(Semaphore::new(4));
+    let mut join_set: JoinSet<Result<bool>> = JoinSet::new();
+    let mut queued_slugs = HashSet::new();
 
     for t in &plan.updated_existing_topics {
-        if !t.needs_resynthesis || !is_valid_document_slug(&t.slug) {
+        if !t.needs_resynthesis
+            || !is_valid_document_slug(&t.slug)
+            || !queued_slugs.insert(t.slug.clone())
+        {
             continue;
         }
-        let mut s_list: Vec<&SessionSummary> = t
+        let mut s_list: Vec<SessionSummary> = t
             .session_ids
             .iter()
             .filter_map(|v| Uuid::parse_str(v).ok())
-            .filter_map(|id| by_id.get(&id).copied())
+            .filter_map(|id| by_id.get(&id).copied().cloned())
             .collect();
         if s_list.is_empty() {
             continue;
         }
         s_list.sort_by_key(|s| s.source_updated_at);
-        let existing_md = doc_by_slug.get(&t.slug).map(|d| d.body_md.as_str());
-        let created = synthesize_and_save_topic(
-            state,
-            profile,
-            &t.slug,
-            &t.title,
-            &t.scope,
-            parse_kind(&t.kind),
-            &s_list,
-            &directory,
-            &plan.canonical_ownership_rules,
-            existing_md,
-            RevisionTrigger::Slow,
-            "Weekly deep re-synthesis and graph deduplication",
-        )
-        .await?;
-        if created {
-            created_count += 1;
-        } else {
-            updated_count += 1;
-        }
+        let permit = semaphore.clone().acquire_owned().await?;
+        let state_c = Arc::clone(state);
+        let profile_c = profile.clone();
+        let slug = t.slug.clone();
+        let title = t.title.clone();
+        let scope = t.scope.clone();
+        let kind = parse_kind(&t.kind);
+        let dir_c = directory.clone();
+        let rules_c = plan.canonical_ownership_rules.clone();
+        let existing_md = doc_by_slug.get(&t.slug).map(|d| d.body_md.clone());
+        join_set.spawn(async move {
+            let _permit = permit;
+            let refs: Vec<&SessionSummary> = s_list.iter().collect();
+            let created = synthesize_and_save_topic(
+                &state_c,
+                &profile_c,
+                &slug,
+                &title,
+                &scope,
+                kind,
+                &refs,
+                &dir_c,
+                &rules_c,
+                existing_md.as_deref(),
+                RevisionTrigger::Slow,
+                "Weekly deep re-synthesis and graph deduplication",
+            )
+            .await?;
+            let sql = if created {
+                "UPDATE reflection_runs SET documents_created = documents_created + 1 WHERE id = $1"
+            } else {
+                "UPDATE reflection_runs SET documents_updated = documents_updated + 1 WHERE id = $1"
+            };
+            let _ = sqlx::query(sql).bind(run_id).execute(&state_c.pool).await;
+            Ok(created)
+        });
     }
 
     for t in &plan.new_topics {
-        if !is_valid_document_slug(&t.slug) || t.title.trim().is_empty() {
+        if !is_valid_document_slug(&t.slug)
+            || t.title.trim().is_empty()
+            || !queued_slugs.insert(t.slug.clone())
+        {
             continue;
         }
-        let mut s_list: Vec<&SessionSummary> = t
+        let mut s_list: Vec<SessionSummary> = t
             .session_ids
             .iter()
             .filter_map(|v| Uuid::parse_str(v).ok())
-            .filter_map(|id| by_id.get(&id).copied())
+            .filter_map(|id| by_id.get(&id).copied().cloned())
             .collect();
         if s_list.is_empty() {
             continue;
         }
         s_list.sort_by_key(|s| s.source_updated_at);
-        let created = synthesize_and_save_topic(
-            state,
-            profile,
-            &t.slug,
-            &t.title,
-            &t.scope,
-            parse_kind(&t.kind),
-            &s_list,
-            &directory,
-            &plan.canonical_ownership_rules,
-            None,
-            RevisionTrigger::Slow,
-            "Spawned by weekly reflection",
-        )
-        .await?;
-        if created {
-            created_count += 1;
-        } else {
-            updated_count += 1;
+        let permit = semaphore.clone().acquire_owned().await?;
+        let state_c = Arc::clone(state);
+        let profile_c = profile.clone();
+        let slug = t.slug.clone();
+        let title = t.title.clone();
+        let scope = t.scope.clone();
+        let kind = parse_kind(&t.kind);
+        let dir_c = directory.clone();
+        let rules_c = plan.canonical_ownership_rules.clone();
+        let existing_md = doc_by_slug.get(&t.slug).map(|d| d.body_md.clone());
+        join_set.spawn(async move {
+            let _permit = permit;
+            let refs: Vec<&SessionSummary> = s_list.iter().collect();
+            let created = synthesize_and_save_topic(
+                &state_c,
+                &profile_c,
+                &slug,
+                &title,
+                &scope,
+                kind,
+                &refs,
+                &dir_c,
+                &rules_c,
+                existing_md.as_deref(),
+                RevisionTrigger::Slow,
+                "Spawned by weekly reflection",
+            )
+            .await?;
+            let sql = if created {
+                "UPDATE reflection_runs SET documents_created = documents_created + 1 WHERE id = $1"
+            } else {
+                "UPDATE reflection_runs SET documents_updated = documents_updated + 1 WHERE id = $1"
+            };
+            let _ = sqlx::query(sql).bind(run_id).execute(&state_c.pool).await;
+            Ok(created)
+        });
+    }
+
+    let mut created_count = 0usize;
+    let mut updated_count = 0usize;
+    while let Some(res) = join_set.join_next().await {
+        match res {
+            Ok(Ok(true)) => created_count += 1,
+            Ok(Ok(false)) => updated_count += 1,
+            Ok(Err(err)) => return Err(err),
+            Err(join_err) => return Err(anyhow!("slow synthesis worker panicked: {join_err}")),
         }
     }
 
@@ -1448,6 +1506,7 @@ pub(crate) async fn run(state: Arc<AppState>, mut stop: watch::Receiver<bool>) {
         let req = ReflectionRunRequest {
             mode,
             lookback_days: None,
+            until_days: None,
             idle_minutes: None,
             wait: true,
         };

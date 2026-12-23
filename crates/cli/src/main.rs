@@ -306,6 +306,9 @@ enum ReflectionCommand {
         mode: ReflectionMode,
         #[arg(long)]
         days: Option<u32>,
+        /// Optional upper bound (days ago) to slice historical backfill windows.
+        #[arg(long)]
+        until_days: Option<u32>,
         #[arg(long)]
         idle_minutes: Option<u32>,
         /// Wait for the run to finish before returning.
@@ -1660,6 +1663,7 @@ async fn run(args: &Cli) -> Result<()> {
                 ReflectionCommand::Run {
                     mode,
                     days,
+                    until_days,
                     idle_minutes,
                     wait,
                 } => {
@@ -1667,6 +1671,7 @@ async fn run(args: &Cli) -> Result<()> {
                         .trigger_reflection_run(&ReflectionRunRequest {
                             mode: *mode,
                             lookback_days: *days,
+                            until_days: *until_days,
                             idle_minutes: *idle_minutes,
                             // Always launch detached on the server and poll for completion when
                             // `--wait` is requested so long runs never hit HTTP client timeouts.
