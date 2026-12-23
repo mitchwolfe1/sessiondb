@@ -595,6 +595,13 @@ button {
   white-space: nowrap;
 }
 
+.topbar-date {
+  font-size: 12px;
+  color: var(--subtle-foreground);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .topbar-meta-btn {
   display: inline-flex;
   align-items: center;

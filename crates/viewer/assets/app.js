@@ -246,6 +246,15 @@
     });
   }
 
+  function formatDate(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleDateString(undefined, {
+      month: 'short', day: 'numeric', year: 'numeric',
+    });
+  }
+
   function formatRelativeShort(iso) {
     if (!iso) return '';
     const d = new Date(iso);
@@ -2001,6 +2010,15 @@
 
     topbarTitleWrap.innerHTML = '';
     topbarTitleWrap.appendChild(el('h1', { class: 'topbar-title', title: displayTitle, text: displayTitle }));
+    const dateIso = session.started_at || session.updated_at;
+    const dateLabel = formatDate(dateIso);
+    if (dateLabel) {
+      topbarTitleWrap.appendChild(el('span', {
+        class: 'topbar-date',
+        title: formatTime(dateIso),
+        text: dateLabel,
+      }));
+    }
     topbarTitleWrap.appendChild(metaBtn);
 
     const threadEl = el('div', { class: 'thread' });
