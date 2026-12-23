@@ -402,7 +402,7 @@
     return null;
   }
 
-  function renderInlineMarkdown(escaped) {
+  function renderInlineMarkdown(escaped, slugTitles) {
     const slots = [];
     const stash = (html) => {
       const idx = slots.length;
@@ -414,7 +414,7 @@
 
     // Wiki links [[slug]] or [[slug|Label]]
     s = s.replace(/\[\[([a-z0-9][a-z0-9-]{0,127})(?:\|([^\]]+))?\]\]/g, (_, slug, alias) => {
-      const label = alias ? alias.trim() : slug;
+      const label = alias ? alias.trim() : (slugTitles && slugTitles[slug] ? escapeHtml(slugTitles[slug]) : slug);
       const href = `/docs/${slug}`;
       return stash(`<a class="wiki-link" href="${href}" data-nav="${href}">${label}</a>`);
     });
@@ -464,7 +464,7 @@
     return s;
   }
 
-  function renderMarkdownNode(text) {
+  function renderMarkdownNode(text, slugTitles) {
     const container = el('div', { class: 'md' });
     const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
     const htmlParts = [];
@@ -472,7 +472,7 @@
 
     function flushParagraph(buf) {
       if (!buf.length) return;
-      const joined = buf.map((l) => renderInlineMarkdown(escapeHtml(l))).join('<br>');
+      const joined = buf.map((l) => renderInlineMarkdown(escapeHtml(l), slugTitles)).join('<br>');
       htmlParts.push(`<p>${joined}</p>`);
       buf.length = 0;
     }
@@ -521,7 +521,7 @@
       if (heading) {
         flushParagraph(para);
         const lvl = heading[1].length;
-        htmlParts.push(`<h${lvl}>${renderInlineMarkdown(escapeHtml(heading[2]))}</h${lvl}>`);
+        htmlParts.push(`<h${lvl}>${renderInlineMarkdown(escapeHtml(heading[2]), slugTitles)}</h${lvl}>`);
         i++;
         continue;
       }
@@ -536,8 +536,8 @@
           rows.push(splitRow(lines[i]));
           i++;
         }
-        const ths = headers.map((h) => `<th>${renderInlineMarkdown(escapeHtml(h))}</th>`).join('');
-        const trs = rows.map((r) => `<tr>${r.map((c) => `<td>${renderInlineMarkdown(escapeHtml(c))}</td>`).join('')}</tr>`).join('');
+        const ths = headers.map((h) => `<th>${renderInlineMarkdown(escapeHtml(h), slugTitles)}</th>`).join('');
+        const trs = rows.map((r) => `<tr>${r.map((c) => `<td>${renderInlineMarkdown(escapeHtml(c), slugTitles)}</td>`).join('')}</tr>`).join('');
         htmlParts.push(`<div class="table-wrap"><table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div>`);
         continue;
       }
@@ -556,10 +556,10 @@
           const bodyLines = [];
           if (alertMatch[2]) bodyLines.push(alertMatch[2]);
           bodyLines.push(...qLines.slice(1));
-          const bodyHtml = bodyLines.map((l) => renderInlineMarkdown(escapeHtml(l))).join('<br>');
+          const bodyHtml = bodyLines.map((l) => renderInlineMarkdown(escapeHtml(l), slugTitles)).join('<br>');
           htmlParts.push(`<div class="alert alert-${kind}"><div class="alert-title">${escapeHtml(alertMatch[1].toUpperCase())}</div><div>${bodyHtml}</div></div>`);
         } else {
-          htmlParts.push(`<blockquote>${qLines.map((l) => renderInlineMarkdown(escapeHtml(l))).join('<br>')}</blockquote>`);
+          htmlParts.push(`<blockquote>${qLines.map((l) => renderInlineMarkdown(escapeHtml(l), slugTitles)).join('<br>')}</blockquote>`);
         }
         continue;
       }
@@ -571,7 +571,7 @@
           items.push(lines[i].replace(/^\s*[-*+]\s+/, ''));
           i++;
         }
-        htmlParts.push(`<ul>${items.map((it) => `<li>${renderInlineMarkdown(escapeHtml(it))}</li>`).join('')}</ul>`);
+        htmlParts.push(`<ul>${items.map((it) => `<li>${renderInlineMarkdown(escapeHtml(it), slugTitles)}</li>`).join('')}</ul>`);
         continue;
       }
 
@@ -582,7 +582,7 @@
           items.push(lines[i].replace(/^\s*\d+\.\s+/, ''));
           i++;
         }
-        htmlParts.push(`<ol>${items.map((it) => `<li>${renderInlineMarkdown(escapeHtml(it))}</li>`).join('')}</ol>`);
+        htmlParts.push(`<ol>${items.map((it) => `<li>${renderInlineMarkdown(escapeHtml(it), slugTitles)}</li>`).join('')}</ol>`);
         continue;
       }
 
@@ -2255,57 +2255,54 @@
     return 'Domain';
   }
 
+  function stripDocLeadHeader(bodyMd) {
+    const lines = String(bodyMd || '').replace(/\r\n/g, '\n').split('\n');
+    let i = 0;
+    while (i < lines.length && !lines[i].trim()) i++;
+    if (i < lines.length && /^#\s+/.test(lines[i])) {
+      i++;
+      while (i < lines.length && !lines[i].trim()) i++;
+    }
+    if (i < lines.length && /^\*\*Scope:\*\*/i.test(lines[i].trim())) {
+      while (i < lines.length && lines[i].trim()) i++;
+      while (i < lines.length && !lines[i].trim()) i++;
+    }
+    return lines.slice(i).join('\n');
+  }
+
   async function renderDocsIndex(url, seq) {
     state.activeSessionId = null;
     state.activeRoute = 'docs';
     updateSidebarActiveHighlight();
     closeMobileSidebar();
 
-    const initialQ = url.searchParams.get('q') || '';
-    const initialKind = url.searchParams.get('kind') || '';
+    let queryText = url.searchParams.get('q') || '';
+    let activeKind = url.searchParams.get('kind') || '';
 
     topbarTitleWrap.innerHTML = '';
-    topbarTitleWrap.appendChild(el('h1', { class: 'topbar-title', text: 'Topical Documents' }));
+    topbarTitleWrap.appendChild(el('h1', { class: 'topbar-title', text: 'Docs' }));
     topbarRight.innerHTML = '';
 
     const searchInput = el('input', {
       type: 'search',
       class: 'docs-search-input',
-      placeholder: 'Filter topical documents…',
-      value: initialQ,
-      'aria-label': 'Filter topical documents',
+      placeholder: 'Filter docs…',
+      value: queryText,
+      'aria-label': 'Filter docs',
     });
-    const kindSel = el('select', { class: 'docs-kind-select', 'aria-label': 'Filter by kind' },
-      el('option', { value: '', text: 'All kinds' }),
-      el('option', { value: 'domain', text: 'Domain' }),
-      el('option', { value: 'cross_cutting', text: 'Cross-cutting' }),
-      el('option', { value: 'manual', text: 'Manual' }),
-    );
-    kindSel.value = initialKind;
-
+    const kindTabs = el('div', { class: 'docs-kind-tabs', role: 'tablist', 'aria-label': 'Filter by kind' });
     const listWrap = el('div', { class: 'docs-grid' },
-      el('div', { class: 'sidebar-empty', text: 'Loading topical documents…' })
+      el('div', { class: 'sidebar-empty', text: 'Loading docs…' })
     );
-    const runsWrap = el('div', { class: 'docs-runs-bar' });
+
+    const searchWrap = el('div', { class: 'docs-search-wrap' },
+      el('span', { class: 'docs-search-icon', 'aria-hidden': 'true' }),
+      searchInput,
+    );
+    searchWrap.firstChild.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
 
     const pageEl = el('div', { class: 'docs-page' },
-      el('div', { class: 'docs-header' },
-        el('div', {},
-          el('h2', { class: 'docs-heading', text: 'Living Topical Briefings' }),
-          el('p', { class: 'docs-sub', text: 'Wiki-linked domain & cross-cutting documents distilled from settled sessions.' }),
-        ),
-      ),
-      el('form', {
-        class: 'docs-toolbar',
-        onsubmit: (e) => {
-          e.preventDefault();
-          const qs = new URLSearchParams();
-          if (searchInput.value.trim()) qs.set('q', searchInput.value.trim());
-          if (kindSel.value) qs.set('kind', kindSel.value);
-          navigate(qs.toString() ? `/docs?${qs.toString()}` : '/docs');
-        },
-      }, searchInput, kindSel, el('button', { type: 'submit', class: 'pill-btn pill-btn-primary', text: 'Search' })),
-      runsWrap,
+      el('div', { class: 'docs-toolbar' }, searchWrap, kindTabs),
       listWrap,
     );
 
@@ -2314,56 +2311,123 @@
     canvas.scrollTop = 0;
     updateScrollIndicators();
 
-    try {
-      const qs = new URLSearchParams({ limit: '100' });
-      if (initialQ.trim()) qs.set('q', initialQ.trim());
-      if (initialKind) qs.set('kind', initialKind);
-      const [docsRes, runsRes] = await Promise.all([
-        apiGet(`/api/docs?${qs.toString()}`),
-        apiGet('/api/reflection/runs?limit=3').catch(() => ({ data: [] })),
-      ]);
-      if (seq !== state.routeSeq) return;
+    let allDocs = [];
 
-      const runs = runsRes.data || [];
-      if (runs.length) {
-        const latest = runs[0];
-        runsWrap.innerHTML = '';
-        runsWrap.appendChild(el('span', { class: `doc-badge doc-status-${latest.status}`, text: `${latest.mode} · ${latest.status}` }));
-        runsWrap.appendChild(el('span', {
-          class: 'docs-runs-meta',
-          text: `${formatTime(latest.finished_at || latest.started_at)} · ${latest.sessions_processed} sessions · +${latest.documents_created} created / ${latest.documents_updated} updated`,
+    function renderKindTabs() {
+      kindTabs.innerHTML = '';
+      const kinds = [
+        { value: '', label: 'All' },
+        { value: 'domain', label: 'Domain' },
+        { value: 'cross_cutting', label: 'Cross-cutting' },
+      ];
+      if (allDocs.some((d) => d.kind === 'manual')) {
+        kinds.push({ value: 'manual', label: 'Manual' });
+      }
+      for (const k of kinds) {
+        kindTabs.appendChild(el('button', {
+          type: 'button',
+          role: 'tab',
+          'aria-selected': activeKind === k.value ? 'true' : 'false',
+          class: `docs-kind-tab${activeKind === k.value ? ' active' : ''}`,
+          text: k.label,
+          onclick: () => {
+            activeKind = k.value;
+            renderKindTabs();
+            renderFilteredDocs();
+          },
         }));
       }
+    }
 
+    function renderFilteredDocs() {
       listWrap.innerHTML = '';
-      const docs = docsRes.data || [];
-      if (!docs.length) {
+      const q = queryText.trim().toLowerCase();
+      const filtered = allDocs.filter((d) => {
+        if (activeKind && d.kind !== activeKind) return false;
+        if (!q) return true;
+        return (
+          (d.title || '').toLowerCase().includes(q) ||
+          (d.scope || '').toLowerCase().includes(q) ||
+          (d.slug || '').toLowerCase().includes(q)
+        );
+      });
+
+      if (!allDocs.length) {
         listWrap.appendChild(el('div', { class: 'docs-empty-card' },
           el('p', { text: 'No topical documents yet.' }),
-          el('p', { class: 'muted-empty', text: 'Configure a reflection profile or run `sessiondb reflection run --mode bootstrap --wait` to generate your initial wiki.' }),
+          el('p', { class: 'muted-empty', text: 'Enable [reflection] in server.toml or run `sessiondb reflection run --mode bootstrap --wait`.' }),
         ));
         return;
       }
 
-      for (const d of docs) {
+      if (!filtered.length) {
+        listWrap.appendChild(el('div', { class: 'docs-empty-card', text: 'No matching documents.' }));
+        return;
+      }
+
+      for (const d of filtered) {
         const href = `/docs/${d.slug}`;
+        const linkCount = (d.links_to || []).length;
+        const backlinkCount = (d.referenced_by || []).length;
+        const metaParts = [`${d.session_count} ${d.session_count === 1 ? 'session' : 'sessions'}`];
+        if (linkCount) metaParts.push(`${linkCount} ${linkCount === 1 ? 'link' : 'links'}`);
+        if (backlinkCount) metaParts.push(`${backlinkCount} ${backlinkCount === 1 ? 'backlink' : 'backlinks'}`);
+
+        const right = el('span', { class: 'doc-card-right' });
+        if (d.kind !== 'domain') {
+          right.appendChild(el('span', { class: `doc-badge doc-kind-${d.kind}`, text: docKindLabel(d.kind) }));
+        }
+        right.appendChild(el('span', { class: 'doc-card-time', text: formatRelativeShort(d.updated_at) || formatTime(d.updated_at) }));
+
+        const metaRow = el('div', { class: 'doc-card-meta' });
+        metaParts.forEach((part, idx) => {
+          if (idx > 0) metaRow.appendChild(el('span', { class: 'doc-meta-dot', text: '·' }));
+          metaRow.appendChild(el('span', { text: part }));
+        });
+
         listWrap.appendChild(
           el('a', { class: 'doc-card', href, 'data-nav': href },
             el('div', { class: 'doc-card-top' },
               el('span', { class: 'doc-card-title', text: d.title }),
-              el('span', { class: `doc-badge doc-kind-${d.kind}`, text: docKindLabel(d.kind) }),
+              right,
             ),
             d.scope ? el('p', { class: 'doc-card-scope', text: d.scope }) : null,
-            el('div', { class: 'doc-card-meta' },
-              el('span', { class: 'mono', text: d.slug }),
-              el('span', { text: `v${d.version}` }),
-              el('span', { text: `${d.session_count} sessions` }),
-              el('span', { text: `${(d.links_to || []).length} links · ${(d.referenced_by || []).length} backlinks` }),
-              el('span', { text: formatRelativeShort(d.updated_at) || formatTime(d.updated_at) }),
-            ),
+            metaRow,
           )
         );
       }
+    }
+
+    searchInput.addEventListener('input', () => {
+      queryText = searchInput.value;
+      renderFilteredDocs();
+    });
+
+    try {
+      const [docsRes, runsRes] = await Promise.all([
+        apiGet('/api/docs?limit=100'),
+        apiGet('/api/reflection/runs?limit=1').catch(() => ({ data: [] })),
+      ]);
+      if (seq !== state.routeSeq) return;
+
+      allDocs = docsRes.data || [];
+      const latest = (runsRes.data || [])[0];
+      topbarRight.innerHTML = '';
+      if (latest && (latest.status === 'running' || latest.status === 'failed')) {
+        topbarRight.appendChild(el('span', {
+          class: `doc-badge doc-status-${latest.status}`,
+          text: `${latest.mode} · ${latest.status}`,
+        }));
+      } else if (allDocs.length) {
+        const updated = latest ? formatRelativeShort(latest.finished_at || latest.started_at) : null;
+        const caption = updated
+          ? `${allDocs.length} docs · updated ${updated} ago`
+          : `${allDocs.length} ${allDocs.length === 1 ? 'doc' : 'docs'}`;
+        topbarRight.appendChild(el('span', { class: 'docs-status-text', text: caption }));
+      }
+
+      renderKindTabs();
+      renderFilteredDocs();
     } catch (err) {
       if (seq !== state.routeSeq) return;
       listWrap.innerHTML = '';
@@ -2378,7 +2442,7 @@
     closeMobileSidebar();
 
     topbarTitleWrap.innerHTML = '';
-    topbarTitleWrap.appendChild(el('a', { class: 'topbar-back', href: '/docs', 'data-nav': '/docs', text: 'Topical Docs' }));
+    topbarTitleWrap.appendChild(el('a', { class: 'topbar-back', href: '/docs', 'data-nav': '/docs', text: 'Docs' }));
     topbarTitleWrap.appendChild(el('span', { class: 'topbar-sep', text: '/' }));
     topbarTitleWrap.appendChild(el('h1', { class: 'topbar-title', text: slug }));
     topbarRight.innerHTML = '';
@@ -2397,7 +2461,6 @@
       topbarTitleWrap.appendChild(el('a', { class: 'topbar-back', href: '/docs', 'data-nav': '/docs', text: 'Docs' }));
       topbarTitleWrap.appendChild(el('span', { class: 'topbar-sep', text: '/' }));
       topbarTitleWrap.appendChild(el('h1', { class: 'topbar-title', title: doc.title, text: doc.title }));
-      topbarTitleWrap.appendChild(el('span', { class: `doc-badge doc-kind-${doc.kind}`, text: `${docKindLabel(doc.kind)} · v${doc.version}` }));
 
       topbarRight.innerHTML = '';
       topbarRight.appendChild(el('button', {
@@ -2413,21 +2476,39 @@
         onclick: () => copyText(window.location.href, 'Copied link'),
       }, svgSpan('', 'link')));
 
-      const article = el('article', { class: 'doc-article' });
-      article.appendChild(el('div', { class: 'doc-meta-strip' },
-        el('span', { class: 'mono', text: doc.slug }),
-        el('span', { text: `${doc.session_count} contributing sessions` }),
-        el('span', { text: `Updated ${formatTime(doc.updated_at)}` }),
-      ));
-      article.appendChild(renderMarkdownNode(doc.body_md));
+      const slugTitles = {};
+      for (const r of [...(doc.links_to || []), ...(doc.referenced_by || [])]) {
+        slugTitles[r.slug] = r.title;
+      }
 
-      const graphSections = [];
-      if ((doc.links_to || []).length) {
-        graphSections.push(el('div', { class: 'doc-graph-group' },
+      const metaItems = [];
+      if (doc.kind !== 'domain') {
+        metaItems.push(el('span', { class: `doc-badge doc-kind-${doc.kind}`, text: docKindLabel(doc.kind) }));
+      }
+      metaItems.push(el('span', { text: `${doc.session_count} ${doc.session_count === 1 ? 'session' : 'sessions'}` }));
+      metaItems.push(el('span', { class: 'doc-meta-dot', text: '·' }));
+      metaItems.push(el('span', { text: `Updated ${formatTime(doc.updated_at)}` }));
+      metaItems.push(el('span', { class: 'doc-meta-dot', text: '·' }));
+      metaItems.push(el('span', { text: `v${doc.version}` }));
+
+      const article = el('article', { class: 'doc-article' });
+      article.appendChild(el('header', { class: 'doc-header' },
+        el('h1', { class: 'doc-title', text: doc.title }),
+        doc.scope ? el('p', { class: 'doc-lead', text: doc.scope }) : null,
+        el('div', { class: 'doc-meta-strip' }, ...metaItems),
+      ));
+
+      const bodyText = stripDocLeadHeader(doc.body_md);
+      article.appendChild(renderMarkdownNode(bodyText, slugTitles));
+
+      const footerSections = [];
+      const hasRelatedSection = /^##\s+Related Topics\b/im.test(bodyText);
+      if (!hasRelatedSection && (doc.links_to || []).length) {
+        footerSections.push(el('div', { class: 'doc-graph-group' },
           el('div', { class: 'doc-graph-label', text: 'Links to' }),
           el('div', { class: 'doc-pill-row' },
             ...doc.links_to.map((r) => el('a', {
-              class: 'wiki-link',
+              class: 'doc-ref-chip',
               href: `/docs/${r.slug}`,
               'data-nav': `/docs/${r.slug}`,
               text: r.title,
@@ -2436,20 +2517,17 @@
         ));
       }
       if ((doc.referenced_by || []).length) {
-        graphSections.push(el('div', { class: 'doc-graph-group' },
-          el('div', { class: 'doc-graph-label', text: 'Referenced by (backlinks)' }),
+        footerSections.push(el('div', { class: 'doc-graph-group' },
+          el('div', { class: 'doc-graph-label', text: 'Referenced by' }),
           el('div', { class: 'doc-pill-row' },
             ...doc.referenced_by.map((r) => el('a', {
-              class: 'wiki-link',
+              class: 'doc-ref-chip',
               href: `/docs/${r.slug}`,
               'data-nav': `/docs/${r.slug}`,
               text: r.title,
             }))
           ),
         ));
-      }
-      if (graphSections.length) {
-        article.appendChild(el('section', { class: 'doc-graph-panel' }, ...graphSections));
       }
 
       const revs = revPage.data || [];
@@ -2462,13 +2540,17 @@
             el('span', { class: 'hit-time', text: formatTime(r.created_at) }),
           ))
         );
-        article.appendChild(el('details', { class: 'doc-revisions-panel' },
+        footerSections.push(el('details', { class: 'doc-revisions-panel' },
           el('summary', {},
             svgSpan('chev', 'chevron'),
-            el('span', { text: `Revision history (${revs.length})` }),
+            el('span', { text: `History (${revs.length})` }),
           ),
           revList,
         ));
+      }
+
+      if (footerSections.length) {
+        article.appendChild(el('footer', { class: 'doc-footer' }, ...footerSections));
       }
 
       app.innerHTML = '';
