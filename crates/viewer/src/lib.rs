@@ -154,6 +154,12 @@ pub fn router(client: Arc<RwLock<Client>>, port: u16) -> Router {
         .route("/sessions", get(api_sessions))
         .route("/sessions/{id}", get(api_session))
         .route("/sessions/{id}/messages", get(api_session_messages))
+        .route("/sessions/{id}/summary", get(api_session_summary))
+        .route("/docs", get(api_docs))
+        .route("/docs/{slug}", get(api_doc))
+        .route("/docs/{slug}/revisions", get(api_doc_revisions))
+        .route("/docs/{slug}/revisions/{version}", get(api_doc_revision))
+        .route("/reflection/runs", get(api_reflection_runs))
         .route("/messages/{id}", get(api_message))
         .route("/messages/{id}/around", get(api_message_around))
         .route("/messages/{id}/content", get(api_message_content))
@@ -164,6 +170,8 @@ pub fn router(client: Arc<RwLock<Client>>, port: u16) -> Router {
 
     Router::new()
         .route("/", get(index_page))
+        .route("/docs", get(index_page))
+        .route("/docs/{slug}", get(index_page_doc))
         .route("/sessions/{id}", get(index_page_session))
         .route("/messages/{id}", get(index_page_message))
         .route("/v1/messages/{id}", get(redirect_v1_message))
@@ -266,6 +274,10 @@ async fn require_same_origin_api(request: Request, next: Next) -> Response {
 }
 
 async fn index_page() -> Html<&'static str> {
+    Html(INDEX_HTML)
+}
+
+async fn index_page_doc(Path(_slug): Path<String>) -> Html<&'static str> {
     Html(INDEX_HTML)
 }
 
@@ -462,6 +474,115 @@ async fn api_session_messages(
                 leaf_id: query.leaf_id,
             },
         )
+        .await?;
+    Ok(Json(page))
+}
+
+async fn api_session_summary(
+    State(state): State<ViewerState>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<SessionSummary>> {
+    let client = state.client().await;
+    Ok(Json(client.session_summary(id).await?))
+}
+
+#[derive(Deserialize)]
+struct DocsQuery {
+    q: Option<String>,
+    kind: Option<DocumentKind>,
+    limit: Option<u32>,
+    cursor: Option<String>,
+}
+
+async fn api_docs(
+    State(state): State<ViewerState>,
+    Query(query): Query<DocsQuery>,
+) -> ApiResult<Json<Page<DocumentSummary>>> {
+    let client = state.client().await;
+    let page = client
+        .docs(&DocumentListOptions {
+            limit: Some(query.limit.unwrap_or(100).clamp(1, 200)),
+            cursor: query.cursor.filter(|s| !s.is_empty()),
+            q: query.q.filter(|s| !s.trim().is_empty()),
+            kind: query.kind,
+        })
+        .await?;
+    Ok(Json(page))
+}
+
+async fn api_doc(
+    State(state): State<ViewerState>,
+    Path(slug): Path<String>,
+) -> ApiResult<Json<Document>> {
+    if !is_valid_document_slug(&slug) {
+        return Err(ViewerError {
+            status: StatusCode::BAD_REQUEST,
+            code: "invalid_slug".into(),
+            detail: "Invalid document slug.".into(),
+        });
+    }
+    let client = state.client().await;
+    Ok(Json(client.doc(&slug).await?))
+}
+
+#[derive(Deserialize)]
+struct RevisionsQuery {
+    limit: Option<u32>,
+    cursor: Option<String>,
+}
+
+async fn api_doc_revisions(
+    State(state): State<ViewerState>,
+    Path(slug): Path<String>,
+    Query(query): Query<RevisionsQuery>,
+) -> ApiResult<Json<Page<DocumentRevisionSummary>>> {
+    if !is_valid_document_slug(&slug) {
+        return Err(ViewerError {
+            status: StatusCode::BAD_REQUEST,
+            code: "invalid_slug".into(),
+            detail: "Invalid document slug.".into(),
+        });
+    }
+    let client = state.client().await;
+    let page = client
+        .doc_revisions(
+            &slug,
+            &ListOptions {
+                limit: Some(query.limit.unwrap_or(50).clamp(1, 200)),
+                cursor: query.cursor.filter(|s| !s.is_empty()),
+                harness: None,
+            },
+        )
+        .await?;
+    Ok(Json(page))
+}
+
+async fn api_doc_revision(
+    State(state): State<ViewerState>,
+    Path((slug, version)): Path<(String, u32)>,
+) -> ApiResult<Json<DocumentRevision>> {
+    if !is_valid_document_slug(&slug) || version == 0 {
+        return Err(ViewerError {
+            status: StatusCode::BAD_REQUEST,
+            code: "invalid_path".into(),
+            detail: "Invalid document slug or version.".into(),
+        });
+    }
+    let client = state.client().await;
+    Ok(Json(client.doc_revision(&slug, version).await?))
+}
+
+async fn api_reflection_runs(
+    State(state): State<ViewerState>,
+    Query(query): Query<RevisionsQuery>,
+) -> ApiResult<Json<Page<ReflectionRun>>> {
+    let client = state.client().await;
+    let page = client
+        .reflection_runs(&ListOptions {
+            limit: Some(query.limit.unwrap_or(10).clamp(1, 50)),
+            cursor: query.cursor.filter(|s| !s.is_empty()),
+            harness: None,
+        })
         .await?;
     Ok(Json(page))
 }
@@ -815,6 +936,95 @@ mod tests {
                 }),
             )
             .route(
+                "/v1/docs",
+                get(|| async {
+                    Json(serde_json::json!({
+                        "data": [{
+                            "id": Uuid::nil(),
+                            "slug": "review-queues",
+                            "title": "Review Queues",
+                            "scope": "Moderation workflows and queue rules.",
+                            "kind": "domain",
+                            "version": 2,
+                            "session_count": 4,
+                            "links_to": ["browser-automation"],
+                            "referenced_by": ["campaign-reporting"],
+                            "created_at": "2026-12-20T00:00:00Z",
+                            "updated_at": "2026-12-21T12:00:00Z"
+                        }],
+                        "next_cursor": null
+                    }))
+                }),
+            )
+            .route(
+                "/v1/docs/{slug}",
+                get(move |Path(slug): Path<String>| async move {
+                    if slug != "review-queues" {
+                        return StatusCode::NOT_FOUND.into_response();
+                    }
+                    Json(serde_json::json!({
+                        "id": Uuid::nil(),
+                        "slug": "review-queues",
+                        "title": "Review Queues",
+                        "scope": "Moderation workflows and queue rules.",
+                        "kind": "domain",
+                        "body_md": format!("# Review Queues\n\nSee [[browser-automation]] ([msg](/messages/{mid})).\n"),
+                        "version": 2,
+                        "session_count": 4,
+                        "source_session_ids": [sid],
+                        "links_to": [{ "slug": "browser-automation", "title": "Browser Automation", "kind": "cross_cutting" }],
+                        "referenced_by": [{ "slug": "campaign-reporting", "title": "Campaign Reporting", "kind": "domain" }],
+                        "created_at": "2026-12-20T00:00:00Z",
+                        "updated_at": "2026-12-21T12:00:00Z"
+                    }))
+                    .into_response()
+                }),
+            )
+            .route(
+                "/v1/docs/{slug}/revisions",
+                get(|Path(slug): Path<String>| async move {
+                    if slug != "review-queues" {
+                        return StatusCode::NOT_FOUND.into_response();
+                    }
+                    Json(serde_json::json!({
+                        "data": [{
+                            "id": Uuid::nil(),
+                            "document_id": Uuid::nil(),
+                            "version": 2,
+                            "title": "Review Queues",
+                            "scope": "Moderation workflows and queue rules.",
+                            "change_note": "Weekly re-synthesis",
+                            "trigger_kind": "slow",
+                            "source_session_ids": [],
+                            "created_at": "2026-12-21T12:00:00Z"
+                        }],
+                        "next_cursor": null
+                    }))
+                    .into_response()
+                }),
+            )
+            .route(
+                "/v1/reflection/runs",
+                get(|| async {
+                    Json(serde_json::json!({
+                        "data": [{
+                            "id": Uuid::nil(),
+                            "profile_id": null,
+                            "mode": "fast",
+                            "status": "completed",
+                            "sessions_processed": 3,
+                            "documents_created": 0,
+                            "documents_updated": 1,
+                            "summary": "Updated review-queues.",
+                            "error": null,
+                            "started_at": "2026-12-21T11:59:00Z",
+                            "finished_at": "2026-12-21T12:00:00Z"
+                        }],
+                        "next_cursor": null
+                    }))
+                }),
+            )
+            .route(
                 "/v1/search",
                 post(move || async move {
                     Json(serde_json::json!({
@@ -1079,6 +1289,54 @@ mod tests {
                 .and_then(|v| v.to_str().ok()),
             Some(format!("/messages/{message_id}").as_str())
         );
+
+        // 8. Topical docs HTML routes and read-only JSON proxy
+        let docs_html = http.get(format!("{base}/docs")).send().await.unwrap();
+        assert_eq!(docs_html.status(), StatusCode::OK);
+        let doc_html = http
+            .get(format!("{base}/docs/review-queues"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(doc_html.status(), StatusCode::OK);
+
+        let docs_list: serde_json::Value = http
+            .get(format!("{base}/api/docs"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(docs_list["data"][0]["slug"], "review-queues");
+
+        let doc_detail: serde_json::Value = http
+            .get(format!("{base}/api/docs/review-queues"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(doc_detail["links_to"][0]["slug"], "browser-automation");
+        assert_eq!(doc_detail["referenced_by"][0]["slug"], "campaign-reporting");
+
+        let doc_revs: serde_json::Value = http
+            .get(format!("{base}/api/docs/review-queues/revisions"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(doc_revs["data"][0]["trigger_kind"], "slow");
+
+        let bad_slug = http
+            .get(format!("{base}/api/docs/Invalid_Slug"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_slug.status(), StatusCode::BAD_REQUEST);
 
         let _ = stop_tx.send(());
         server_task.await.unwrap();

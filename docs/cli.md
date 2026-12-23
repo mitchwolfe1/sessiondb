@@ -87,6 +87,21 @@ Handles accept 1–64 ASCII letters, digits, hyphens and underscores, starting w
 
 To label an offline source, run `sessiondb sources set-member SOURCE_ID ada`. To correct a label, run `sessiondb sources set-member SOURCE_ID ada --from previous-handle` and update the collecting client's handle too.
 
+## Topical documents and reflection
+
+```sh
+sessiondb docs list
+sessiondb docs list --q "review queue"
+sessiondb docs show review-queues
+sessiondb docs revisions review-queues
+sessiondb sessions summary SESSION_ID
+sessiondb reflection status
+sessiondb reflection run --mode bootstrap --days 14 --wait
+sessiondb reflection runs
+```
+
+`sessiondb docs show` prints the full Markdown document (expanding relative `/messages/<uuid>` citations to local viewer URLs when the viewer is enabled) along with outgoing `[[slug]]` links and automatic backlinks. [Reflection guide](reflection.md)
+
 ## Configuration
 
 On Linux the config file is `$XDG_CONFIG_HOME/sessiondb/config.toml`, defaulting to `~/.config/sessiondb/config.toml`. Flags take precedence over environment variables, then file settings and built-in defaults. Use `--config` or `SESSIONDB_CONFIG` for another file. [Client TOML example](examples/client.toml)

@@ -41,3 +41,7 @@ The API verifies and accepts one complete native snapshot per transaction. Prove
 ## Search storage
 
 `search_passages` holds text with its original block location. `search_exchanges` groups passages on one branch and stores their full-text vector. File acceptance updates both with the canonical messages. Embedding profiles identify vector spaces. A profile-scoped cache in PostgreSQL holds text digests, pending work and finished vectors when pgvector is enabled. [Search and embeddings](search-and-embeddings.md)
+
+## Reflection and topical documents
+
+Migration `0009_reflection_documents.sql` adds derived tables for optional scheduled reflection on stock PostgreSQL: `session_summaries` (compact per-session digests with cross-cutting surfaces and cited takeaways), `documents` (wiki-linked Markdown briefings with a GIN full-text `search_vector`), `document_revisions` (append-only version history), `document_sessions` (contributing session provenance), `document_links` (resolved `[[slug]]` graph edges powering automatic backlinks) and `reflection_runs` (scheduled and manual run history). Reflection provider and schedule settings live in `server.toml` under `[reflection]`. [Reflection guide](reflection.md)

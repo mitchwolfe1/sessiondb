@@ -17,3 +17,17 @@ max_file_bytes = 268435456
 [telemetry]
 log_format = "json"
 metrics_listen = "127.0.0.1:9090"
+
+# Optional: enable scheduled reflection & living topical documents.
+# Supply any endpoint Bearer token via SESSIONDB_REFLECTION_API_KEY in the server environment.
+# [reflection]
+# enabled = true
+# base_url = "https://llm.example.internal/v1"
+# model = "example-model"
+# reasoning_effort = "none"
+# temperature = 0.2
+# timeout_seconds = 180
+# idle_minutes = 20
+# fast_interval_minutes = 60
+# slow_interval_hours = 168
+# lookback_days = 14

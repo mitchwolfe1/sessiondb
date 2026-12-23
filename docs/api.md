@@ -40,12 +40,19 @@ Paths are relative to `/v1` except the service endpoints below. Planned routes r
 | GET | `/sources/{source_id}/files/{file_id}/generations` | Planned generation listing. |
 | GET | `/sources/{source_id}/files/{file_id}/content` | Download the current or specified `generation_id`. Accepts a byte range. |
 
-### Embedding profiles, changes and projects
+### Embedding profiles, reflection, documents, changes and projects
 
 | Method | Path | Use |
 | --- | --- | --- |
 | GET, POST | `/embedding-profiles` | List or create profiles. |
 | GET, PATCH | `/embedding-profiles/{profile_id}` | Inspect, enable or disable a profile. |
+| GET, POST | `/docs` | List/search or manually create topical documents. |
+| GET, PATCH, DELETE | `/docs/{slug}` | Read, update (with optional `expected_version` CAS) or delete a topical document. |
+| GET | `/docs/{slug}/revisions` | List append-only document revision history. |
+| GET | `/docs/{slug}/revisions/{version}` | Read a specific document revision including Markdown body. |
+| GET | `/sessions/{session_id}/summary` | Read a session's distilled reflection summary. |
+| GET | `/reflection/status` | Inspect active `[reflection]` server configuration and summary/document counts. |
+| GET, POST | `/reflection/runs` | List recent reflection runs or trigger a `bootstrap`, `fast` or `slow` run. |
 | GET | `/changes` | Planned change feed. |
 | GET, POST | `/projects` | Planned project listing and creation. |
 | GET, PATCH | `/projects/{project_id}` | Planned project reads and edits. |

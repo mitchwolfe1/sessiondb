@@ -31,5 +31,6 @@ Each record preserves the rationale at the time of the decision. Later records i
 | [0025 Local sync exclusions](0025-local-sync-exclusions.md) | Accepted | Workstation directory exclusions and private harness stores. |
 | [0026 Search prior work](0026-search-prior-work.md) | Accepted | Active-thread exclusion and relevance ordering by recorded origin. |
 | [0027 Antigravity harness](0027-antigravity-harness.md) | Accepted | Native Antigravity collection, strict normalization, launch-directory exclusion and harness setup. |
+| [0028 Living topical documents and reflection](0028-reflection-and-topical-documents.md) | Accepted | Optional provider-backed session summaries, wiki-linked topical documents, and hourly/weekly reflection loops. |
 
 Record a changed decision in a new, linked ADR.

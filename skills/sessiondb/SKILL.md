@@ -7,6 +7,14 @@ description: Look up and cite earlier coding-agent sessions when prior work coul
 
 When prior work could be useful, look it up with the configured SessionDB CLI. Use the same CLI for follow-up questions.
 
+## Check topical documents for fast orientation
+
+When catching up on a recurring venture, subsystem, or cross-cutting workflow (such as review queues, campaign reporting, or custom tooling), check living topical documents first:
+
+1. Run `sessiondb docs list` (or `sessiondb docs list --q "topic terms"`) to scan existing topic briefings.
+2. Open a relevant briefing with `sessiondb docs show SLUG` to get the current synthesis, recurring workflows, linked sibling topics (`[[slug]]`), and cited message URLs.
+3. Follow the linked original messages before acting on consequential details, and run `sessiondb search --after TIMESTAMP` if newer sessions may have landed since the document updated.
+
 ## Choose the scope for this question
 
 - **Shared operations.** When a past procedure could be useful for an unfamiliar operation, look it up before acting, even when the request only names the action. Start across the team. Include the actual service, queue, project or environment in the query. Check the original exchange for what worked and verify the current target. A backlog, a dead-letter queue and a local test can call for different actions.

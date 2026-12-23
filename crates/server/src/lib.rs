@@ -7,6 +7,7 @@ pub mod error;
 pub mod ingest;
 mod native_json;
 pub mod objects;
+pub(crate) mod reflection;
 
 use anyhow::{Context, Result, bail};
 use auth::Authenticator;
@@ -25,6 +26,8 @@ pub struct AppState {
     pub objects: Arc<dyn BlobStore>,
     pub auth: Authenticator,
     pub(crate) embedding_client: embeddings::EmbeddingClient,
+    pub(crate) reflection_client: reflection::ReflectionClient,
+    pub(crate) reflection_running: Arc<std::sync::atomic::AtomicBool>,
     pub requests: std::sync::atomic::AtomicU64,
 }
 
@@ -46,6 +49,8 @@ impl AppState {
             objects,
             auth,
             embedding_client: embeddings::EmbeddingClient::new()?,
+            reflection_client: reflection::ReflectionClient::new()?,
+            reflection_running: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             requests: std::sync::atomic::AtomicU64::new(0),
         }))
     }
@@ -87,6 +92,7 @@ pub async fn serve(
     let cleanup_state = state.clone();
     let (stop_cleanup, mut cleanup_stop) = watch::channel(false);
     let indexing = tokio::spawn(embeddings::run(state.clone(), cleanup_stop.clone()));
+    let reflecting = tokio::spawn(reflection::run(state.clone(), cleanup_stop.clone()));
     let cleanup = tokio::spawn(async move {
         loop {
             tokio::select! {
@@ -110,6 +116,7 @@ pub async fn serve(
         .await;
     let stopped = stop_cleanup.send(true);
     indexing.await.context("embedding task failed")?;
+    reflecting.await.context("reflection task failed")?;
     cleanup.await.context("object cleanup task failed")?;
     stopped.context("object cleanup task stopped unexpectedly")?;
     result.context("serve SessionDB API")

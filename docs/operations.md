@@ -17,6 +17,7 @@ Pass a TOML file with `--config`. Set `listen`, `public_url` and the `[objects]`
 | `SESSIONDB_DATABASE_URL` | Required PostgreSQL connection URL. |
 | `SESSIONDB_API_KEY` | Required nonempty shared key for every client. |
 | `SESSIONDB_S3_ACCESS_KEY_ID`, `SESSIONDB_S3_SECRET_ACCESS_KEY` | Optional static S3 credentials. Set both or omit both to use the standard AWS credential chain. |
+| `SESSIONDB_REFLECTION_API_KEY` | Optional Bearer token for the OpenAI-compatible reflection endpoint configured in `[reflection]`. |
 
 Supply secrets through the service environment or a protected environment file loaded by the service manager. Empty or incomplete explicit S3 credentials fail validation. For provider-specific embedding credentials, see [embedding setup](search-and-embeddings.md#configure-semantic-and-hybrid-search). For key provisioning and rotation, see [authentication](authentication.md#provisioning-and-rotation).
 
@@ -48,6 +49,7 @@ The initial migration is immutable on deployed instances. Add forward migrations
 | 0006 | Adds embedding profiles and text hashes. To enable vector storage, install pgvector, run `CREATE EXTENSION vector` in the catalog and rerun `migrate`. |
 | 0007 | Adds nullable source member labels. Upgrade the server before enabling member attribution on clients. Restart manually upgraded watchers with `sessiondb sync install`. A source label applies to previously accepted sessions. |
 | 0008 | Extends `sessions` and `sources` harness checks to allow `antigravity`. Upgrade the server and run `migrate` before registering Antigravity sources. |
+| 0009 | Adds `session_summaries`, `topical_documents`, `topical_document_revisions`, `topical_document_links` and `reflection_runs` for scheduled reflection and wiki-linked topical documents. |
 
 ## Backup and restore
 

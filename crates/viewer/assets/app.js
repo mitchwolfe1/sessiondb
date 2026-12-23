@@ -14,6 +14,7 @@
   const filterDeviceSel = document.getElementById('filter-device');
   const filterResetBtn = document.getElementById('filter-reset-btn');
   const navHome = document.getElementById('nav-home');
+  const navDocs = document.getElementById('nav-docs');
   const statusEl = document.getElementById('server-status');
   const themeBtn = document.getElementById('theme-toggle');
   const topbar = document.getElementById('topbar');
@@ -35,6 +36,7 @@
     sidebarPromise: null,
     sidebarFilters: { harness: '', member: '', device: '' },
     activeSessionId: null,
+    activeRoute: 'home',
     toastTimer: null,
     routeSeq: 0,
     popoverAnchor: null,
@@ -387,6 +389,9 @@
     if (/^\/(messages|sessions)\/[0-9a-f-]{36}(\?leaf=[0-9a-f-]{36})?$/i.test(rawUrl)) {
       return { href: rawUrl, internal: true };
     }
+    if (/^\/docs(\/[a-z0-9][a-z0-9-]*)?$/i.test(rawUrl)) {
+      return { href: rawUrl, internal: true };
+    }
     if (/^file:\/\//i.test(rawUrl)) {
       const filePath = decodeURIComponent(rawUrl.replace(/^file:\/\//i, ''));
       return { filePath, isFile: true };
@@ -406,6 +411,13 @@
     };
 
     let s = escaped.replace(/`([^`\n]+)`/g, (_, code) => stash(`<code>${code}</code>`));
+
+    // Wiki links [[slug]] or [[slug|Label]]
+    s = s.replace(/\[\[([a-z0-9][a-z0-9-]{0,127})(?:\|([^\]]+))?\]\]/g, (_, slug, alias) => {
+      const label = alias ? alias.trim() : slug;
+      const href = `/docs/${slug}`;
+      return stash(`<a class="wiki-link" href="${href}" data-nav="${href}">${label}</a>`);
+    });
 
     // Markdown links [label](url)
     s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (full, label, rawHref) => {
@@ -1493,7 +1505,8 @@
     sidebarSessionsEl.querySelectorAll('.session-item').forEach((a) => {
       a.classList.toggle('active', a.getAttribute('data-sid') === state.activeSessionId);
     });
-    navHome.classList.toggle('active', !state.activeSessionId);
+    navHome.classList.toggle('active', state.activeRoute === 'home');
+    if (navDocs) navDocs.classList.toggle('active', state.activeRoute === 'docs');
   }
 
   function renderSidebarSessions() {
@@ -2235,6 +2248,240 @@
     canvas.scrollTo({ top: canvas.scrollHeight, behavior: 'smooth' });
   });
 
+  /* ---------- Topical Docs Views ---------- */
+  function docKindLabel(kind) {
+    if (kind === 'cross_cutting') return 'Cross-cutting';
+    if (kind === 'manual') return 'Manual';
+    return 'Domain';
+  }
+
+  async function renderDocsIndex(url, seq) {
+    state.activeSessionId = null;
+    state.activeRoute = 'docs';
+    updateSidebarActiveHighlight();
+    closeMobileSidebar();
+
+    const initialQ = url.searchParams.get('q') || '';
+    const initialKind = url.searchParams.get('kind') || '';
+
+    topbarTitleWrap.innerHTML = '';
+    topbarTitleWrap.appendChild(el('h1', { class: 'topbar-title', text: 'Topical Documents' }));
+    topbarRight.innerHTML = '';
+
+    const searchInput = el('input', {
+      type: 'search',
+      class: 'docs-search-input',
+      placeholder: 'Filter topical documents…',
+      value: initialQ,
+      'aria-label': 'Filter topical documents',
+    });
+    const kindSel = el('select', { class: 'docs-kind-select', 'aria-label': 'Filter by kind' },
+      el('option', { value: '', text: 'All kinds' }),
+      el('option', { value: 'domain', text: 'Domain' }),
+      el('option', { value: 'cross_cutting', text: 'Cross-cutting' }),
+      el('option', { value: 'manual', text: 'Manual' }),
+    );
+    kindSel.value = initialKind;
+
+    const listWrap = el('div', { class: 'docs-grid' },
+      el('div', { class: 'sidebar-empty', text: 'Loading topical documents…' })
+    );
+    const runsWrap = el('div', { class: 'docs-runs-bar' });
+
+    const pageEl = el('div', { class: 'docs-page' },
+      el('div', { class: 'docs-header' },
+        el('div', {},
+          el('h2', { class: 'docs-heading', text: 'Living Topical Briefings' }),
+          el('p', { class: 'docs-sub', text: 'Wiki-linked domain & cross-cutting documents distilled from settled sessions.' }),
+        ),
+      ),
+      el('form', {
+        class: 'docs-toolbar',
+        onsubmit: (e) => {
+          e.preventDefault();
+          const qs = new URLSearchParams();
+          if (searchInput.value.trim()) qs.set('q', searchInput.value.trim());
+          if (kindSel.value) qs.set('kind', kindSel.value);
+          navigate(qs.toString() ? `/docs?${qs.toString()}` : '/docs');
+        },
+      }, searchInput, kindSel, el('button', { type: 'submit', class: 'pill-btn pill-btn-primary', text: 'Search' })),
+      runsWrap,
+      listWrap,
+    );
+
+    app.innerHTML = '';
+    app.appendChild(pageEl);
+    canvas.scrollTop = 0;
+    updateScrollIndicators();
+
+    try {
+      const qs = new URLSearchParams({ limit: '100' });
+      if (initialQ.trim()) qs.set('q', initialQ.trim());
+      if (initialKind) qs.set('kind', initialKind);
+      const [docsRes, runsRes] = await Promise.all([
+        apiGet(`/api/docs?${qs.toString()}`),
+        apiGet('/api/reflection/runs?limit=3').catch(() => ({ data: [] })),
+      ]);
+      if (seq !== state.routeSeq) return;
+
+      const runs = runsRes.data || [];
+      if (runs.length) {
+        const latest = runs[0];
+        runsWrap.innerHTML = '';
+        runsWrap.appendChild(el('span', { class: `doc-badge doc-status-${latest.status}`, text: `${latest.mode} · ${latest.status}` }));
+        runsWrap.appendChild(el('span', {
+          class: 'docs-runs-meta',
+          text: `${formatTime(latest.finished_at || latest.started_at)} · ${latest.sessions_processed} sessions · +${latest.documents_created} created / ${latest.documents_updated} updated`,
+        }));
+      }
+
+      listWrap.innerHTML = '';
+      const docs = docsRes.data || [];
+      if (!docs.length) {
+        listWrap.appendChild(el('div', { class: 'docs-empty-card' },
+          el('p', { text: 'No topical documents yet.' }),
+          el('p', { class: 'muted-empty', text: 'Configure a reflection profile or run `sessiondb reflection run --mode bootstrap --wait` to generate your initial wiki.' }),
+        ));
+        return;
+      }
+
+      for (const d of docs) {
+        const href = `/docs/${d.slug}`;
+        listWrap.appendChild(
+          el('a', { class: 'doc-card', href, 'data-nav': href },
+            el('div', { class: 'doc-card-top' },
+              el('span', { class: 'doc-card-title', text: d.title }),
+              el('span', { class: `doc-badge doc-kind-${d.kind}`, text: docKindLabel(d.kind) }),
+            ),
+            d.scope ? el('p', { class: 'doc-card-scope', text: d.scope }) : null,
+            el('div', { class: 'doc-card-meta' },
+              el('span', { class: 'mono', text: d.slug }),
+              el('span', { text: `v${d.version}` }),
+              el('span', { text: `${d.session_count} sessions` }),
+              el('span', { text: `${(d.links_to || []).length} links · ${(d.referenced_by || []).length} backlinks` }),
+              el('span', { text: formatRelativeShort(d.updated_at) || formatTime(d.updated_at) }),
+            ),
+          )
+        );
+      }
+    } catch (err) {
+      if (seq !== state.routeSeq) return;
+      listWrap.innerHTML = '';
+      listWrap.appendChild(el('div', { class: 'docs-empty-card', text: err.message }));
+    }
+  }
+
+  async function renderDocDetail(slug, seq) {
+    state.activeSessionId = null;
+    state.activeRoute = 'docs';
+    updateSidebarActiveHighlight();
+    closeMobileSidebar();
+
+    topbarTitleWrap.innerHTML = '';
+    topbarTitleWrap.appendChild(el('a', { class: 'topbar-back', href: '/docs', 'data-nav': '/docs', text: 'Topical Docs' }));
+    topbarTitleWrap.appendChild(el('span', { class: 'topbar-sep', text: '/' }));
+    topbarTitleWrap.appendChild(el('h1', { class: 'topbar-title', text: slug }));
+    topbarRight.innerHTML = '';
+
+    app.innerHTML = '';
+    app.appendChild(el('div', { class: 'sidebar-empty', text: `Loading ${slug}…` }));
+
+    try {
+      const [doc, revPage] = await Promise.all([
+        apiGet(`/api/docs/${encodeURIComponent(slug)}`),
+        apiGet(`/api/docs/${encodeURIComponent(slug)}/revisions?limit=25`).catch(() => ({ data: [] })),
+      ]);
+      if (seq !== state.routeSeq) return;
+
+      topbarTitleWrap.innerHTML = '';
+      topbarTitleWrap.appendChild(el('a', { class: 'topbar-back', href: '/docs', 'data-nav': '/docs', text: 'Docs' }));
+      topbarTitleWrap.appendChild(el('span', { class: 'topbar-sep', text: '/' }));
+      topbarTitleWrap.appendChild(el('h1', { class: 'topbar-title', title: doc.title, text: doc.title }));
+      topbarTitleWrap.appendChild(el('span', { class: `doc-badge doc-kind-${doc.kind}`, text: `${docKindLabel(doc.kind)} · v${doc.version}` }));
+
+      topbarRight.innerHTML = '';
+      topbarRight.appendChild(el('button', {
+        type: 'button',
+        class: 'icon-btn',
+        title: 'Copy CLI command',
+        onclick: () => copyText(`sessiondb docs show ${doc.slug}`, 'Copied CLI command'),
+      }, svgSpan('', 'terminal')));
+      topbarRight.appendChild(el('button', {
+        type: 'button',
+        class: 'icon-btn',
+        title: 'Copy viewer link',
+        onclick: () => copyText(window.location.href, 'Copied link'),
+      }, svgSpan('', 'link')));
+
+      const article = el('article', { class: 'doc-article' });
+      article.appendChild(el('div', { class: 'doc-meta-strip' },
+        el('span', { class: 'mono', text: doc.slug }),
+        el('span', { text: `${doc.session_count} contributing sessions` }),
+        el('span', { text: `Updated ${formatTime(doc.updated_at)}` }),
+      ));
+      article.appendChild(renderMarkdownNode(doc.body_md));
+
+      const graphSections = [];
+      if ((doc.links_to || []).length) {
+        graphSections.push(el('div', { class: 'doc-graph-group' },
+          el('div', { class: 'doc-graph-label', text: 'Links to' }),
+          el('div', { class: 'doc-pill-row' },
+            ...doc.links_to.map((r) => el('a', {
+              class: 'wiki-link',
+              href: `/docs/${r.slug}`,
+              'data-nav': `/docs/${r.slug}`,
+              text: r.title,
+            }))
+          ),
+        ));
+      }
+      if ((doc.referenced_by || []).length) {
+        graphSections.push(el('div', { class: 'doc-graph-group' },
+          el('div', { class: 'doc-graph-label', text: 'Referenced by (backlinks)' }),
+          el('div', { class: 'doc-pill-row' },
+            ...doc.referenced_by.map((r) => el('a', {
+              class: 'wiki-link',
+              href: `/docs/${r.slug}`,
+              'data-nav': `/docs/${r.slug}`,
+              text: r.title,
+            }))
+          ),
+        ));
+      }
+      if (graphSections.length) {
+        article.appendChild(el('section', { class: 'doc-graph-panel' }, ...graphSections));
+      }
+
+      const revs = revPage.data || [];
+      if (revs.length) {
+        const revList = el('div', { class: 'doc-rev-list' },
+          ...revs.map((r) => el('div', { class: 'doc-rev-row' },
+            el('span', { class: 'mono', text: `v${r.version}` }),
+            el('span', { class: 'doc-badge', text: r.trigger_kind }),
+            el('span', { class: 'doc-rev-note', text: r.change_note || '(no note)' }),
+            el('span', { class: 'hit-time', text: formatTime(r.created_at) }),
+          ))
+        );
+        article.appendChild(el('details', { class: 'doc-revisions-panel' },
+          el('summary', {},
+            svgSpan('chev', 'chevron'),
+            el('span', { text: `Revision history (${revs.length})` }),
+          ),
+          revList,
+        ));
+      }
+
+      app.innerHTML = '';
+      app.appendChild(article);
+      canvas.scrollTop = 0;
+      updateScrollIndicators();
+    } catch (err) {
+      if (seq !== state.routeSeq) return;
+      app.innerHTML = '';
+      app.appendChild(el('div', { class: 'docs-empty-card', text: `Could not load document "${slug}": ${err.message}` }));
+    }
+  }
+
   /* ---------- Router ---------- */
   function navigate(path) {
     if (path === window.location.pathname + window.location.search) return;
@@ -2249,6 +2496,7 @@
 
     const msgMatch = path.match(/^\/messages\/([0-9a-f-]{36})\/?$/i);
     if (msgMatch) {
+      state.activeRoute = 'session';
       renderThread({
         messageId: msgMatch[1],
         leafId: url.searchParams.get('leaf') || null,
@@ -2259,6 +2507,7 @@
 
     const sessMatch = path.match(/^\/sessions\/([0-9a-f-]{36})\/?$/i);
     if (sessMatch) {
+      state.activeRoute = 'session';
       renderThread({
         sessionId: sessMatch[1],
         leafId: url.searchParams.get('leaf') || null,
@@ -2267,6 +2516,18 @@
       return;
     }
 
+    const docsMatch = path.match(/^\/docs\/([a-z0-9][a-z0-9-]*)\/?$/i);
+    if (docsMatch) {
+      renderDocDetail(docsMatch[1].toLowerCase(), seq);
+      return;
+    }
+
+    if (path === '/docs' || path === '/docs/') {
+      renderDocsIndex(url, seq);
+      return;
+    }
+
+    state.activeRoute = 'home';
     renderHome(url, seq);
   }
 

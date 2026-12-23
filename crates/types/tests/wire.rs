@@ -64,3 +64,59 @@ fn harnesses_round_trip_through_json_and_strings() {
         );
     }
 }
+
+#[test]
+fn reflection_status_and_document_contracts_round_trip() {
+    use sessiondb_types::{
+        DocumentCreate, DocumentKind, ReflectionMode, ReflectionStatus, RevisionTrigger,
+        is_valid_document_slug,
+    };
+    let status: ReflectionStatus = serde_json::from_value(json!({
+        "enabled": true,
+        "running": false,
+        "base_url": "https://llm.example.internal/v1",
+        "model": "example-model",
+        "reasoning_effort": "none",
+        "temperature": 0.2,
+        "timeout_seconds": 180,
+        "idle_minutes": 20,
+        "fast_interval_minutes": 60,
+        "slow_interval_hours": 168,
+        "lookback_days": 14,
+        "credential_configured": true,
+        "summarized_sessions": 42,
+        "document_count": 10
+    }))
+    .unwrap();
+    assert!(status.enabled);
+    assert_eq!(status.fast_interval_minutes, Some(60));
+    assert_eq!(status.slow_interval_hours, Some(168));
+    assert_eq!(status.reasoning_effort.as_deref(), Some("none"));
+
+    assert!(is_valid_document_slug("review-queues"));
+    assert!(is_valid_document_slug("browser-automation-2"));
+    assert!(!is_valid_document_slug(""));
+    assert!(!is_valid_document_slug("-leading-dash"));
+    assert!(!is_valid_document_slug("HasUppercase"));
+    assert!(!is_valid_document_slug("with spaces"));
+
+    let create: DocumentCreate = serde_json::from_value(json!({
+        "slug": "review-queues",
+        "title": "Review Queues",
+        "body_md": "# Review Queues\n\nSee [[browser-automation]].\n"
+    }))
+    .unwrap();
+    assert_eq!(create.kind, DocumentKind::Domain);
+    assert_eq!(
+        "cross_cutting".parse::<DocumentKind>().unwrap(),
+        DocumentKind::CrossCutting
+    );
+    assert_eq!(
+        "bootstrap".parse::<ReflectionMode>().unwrap(),
+        ReflectionMode::Bootstrap
+    );
+    assert_eq!(
+        "slow".parse::<RevisionTrigger>().unwrap(),
+        RevisionTrigger::Slow
+    );
+}

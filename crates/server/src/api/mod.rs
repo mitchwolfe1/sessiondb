@@ -1,4 +1,6 @@
+mod docs;
 mod profiles;
+mod reflection;
 mod search;
 pub(crate) mod sessions;
 pub(crate) mod sources;
@@ -49,7 +51,26 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/v1/sessions/{session_id}/messages",
             get(sessions::messages),
         )
+        .route(
+            "/v1/sessions/{session_id}/summary",
+            get(docs::session_summary),
+        )
         .route("/v1/sessions/{session_id}/export", get(sessions::export))
+        .route("/v1/docs", get(docs::list).post(docs::create))
+        .route(
+            "/v1/docs/{slug}",
+            get(docs::get).patch(docs::update).delete(docs::delete),
+        )
+        .route("/v1/docs/{slug}/revisions", get(docs::revisions))
+        .route(
+            "/v1/docs/{slug}/revisions/{version}",
+            get(docs::revision_get),
+        )
+        .route("/v1/reflection/status", get(reflection::status))
+        .route(
+            "/v1/reflection/runs",
+            get(reflection::list_runs).post(reflection::trigger_run),
+        )
         .route(
             "/v1/embedding-profiles",
             get(profiles::list).post(profiles::create),
@@ -136,6 +157,17 @@ async fn info(State(state): State<Arc<AppState>>) -> Json<ServerInfo> {
             "createEmbeddingProfile",
             "getEmbeddingProfile",
             "updateEmbeddingProfile",
+            "listDocuments",
+            "createDocument",
+            "getDocument",
+            "updateDocument",
+            "deleteDocument",
+            "listDocumentRevisions",
+            "getDocumentRevision",
+            "getSessionSummary",
+            "getReflectionStatus",
+            "listReflectionRuns",
+            "triggerReflectionRun",
         ]
         .map(str::to_owned),
     );

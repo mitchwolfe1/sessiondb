@@ -74,3 +74,27 @@ fn public_urls_reject_non_http_schemes_and_embedded_secrets() {
         assert!(validate_http_url(&value.parse().unwrap()).is_err());
     }
 }
+
+#[test]
+fn server_toml_supports_optional_reflection_section_with_defaults() {
+    let base = include_str!("../../../docs/examples/server.toml");
+    let config: Config = toml::from_str(&format!(
+        "{base}\n[reflection]\nbase_url = \"https://llm.example.internal/v1\"\nmodel = \"example-model\"\nreasoning_effort = \"none\"\n"
+    ))
+    .unwrap();
+    let refl = config
+        .enabled_reflection()
+        .expect("reflection enabled by default");
+    refl.validate().unwrap();
+    assert_eq!(refl.fast_interval_minutes, 60);
+    assert_eq!(refl.slow_interval_hours, 168);
+    assert_eq!(refl.idle_minutes, 20);
+    assert_eq!(refl.lookback_days, 14);
+    assert_eq!(refl.reasoning_effort.as_deref(), Some("none"));
+
+    let bad: Config = toml::from_str(&format!(
+        "{base}\n[reflection]\nbase_url = \"https://llm.example.internal/v1\"\nmodel = \"\"\n"
+    ))
+    .unwrap();
+    assert!(bad.reflection.unwrap().validate().is_err());
+}

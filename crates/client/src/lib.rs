@@ -214,6 +214,69 @@ impl Client {
         )
         .await
     }
+    pub async fn docs(&self, options: &DocumentListOptions) -> Result<Page<DocumentSummary>> {
+        self.get_query("v1/docs", options).await
+    }
+    pub async fn doc(&self, slug: &str) -> Result<Document> {
+        self.get(&format!("v1/docs/{slug}")).await
+    }
+    pub async fn create_doc(&self, input: &DocumentCreate) -> Result<Document> {
+        self.request(Method::POST, "v1/docs", None::<&()>, Some(input))
+            .await
+    }
+    pub async fn update_doc(&self, slug: &str, patch: &DocumentUpdate) -> Result<Document> {
+        self.request(
+            Method::PATCH,
+            &format!("v1/docs/{slug}"),
+            None::<&()>,
+            Some(patch),
+        )
+        .await
+    }
+    pub async fn delete_doc(&self, slug: &str) -> Result<()> {
+        let _ = self
+            .send(
+                Method::DELETE,
+                &format!("v1/docs/{slug}"),
+                None::<&()>,
+                None::<&()>,
+            )
+            .await?;
+        Ok(())
+    }
+    pub async fn doc_revisions(
+        &self,
+        slug: &str,
+        options: &ListOptions,
+    ) -> Result<Page<DocumentRevisionSummary>> {
+        self.get_query(&format!("v1/docs/{slug}/revisions"), options)
+            .await
+    }
+    pub async fn doc_revision(&self, slug: &str, version: u32) -> Result<DocumentRevision> {
+        self.get(&format!("v1/docs/{slug}/revisions/{version}"))
+            .await
+    }
+    pub async fn session_summary(&self, id: Uuid) -> Result<SessionSummary> {
+        self.get(&format!("v1/sessions/{id}/summary")).await
+    }
+    pub async fn reflection_status(&self) -> Result<ReflectionStatus> {
+        self.get("v1/reflection/status").await
+    }
+    pub async fn reflection_runs(&self, options: &ListOptions) -> Result<Page<ReflectionRun>> {
+        self.get_query("v1/reflection/runs", options).await
+    }
+    pub async fn trigger_reflection_run(
+        &self,
+        request: &ReflectionRunRequest,
+    ) -> Result<ReflectionRun> {
+        self.request(
+            Method::POST,
+            "v1/reflection/runs",
+            None::<&()>,
+            Some(request),
+        )
+        .await
+    }
     /// Rank matching exchanges and return bounded excerpts anchored to original messages.
     pub async fn search(&self, request: &SearchRequest) -> Result<SearchResponse> {
         self.search_from(request, None).await

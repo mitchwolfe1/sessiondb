@@ -2,11 +2,13 @@
 
 mod content;
 mod embeddings;
+mod reflection;
 mod resources;
 mod search;
 
 pub use content::*;
 pub use embeddings::*;
+pub use reflection::*;
 pub use resources::*;
 pub use search::*;
 

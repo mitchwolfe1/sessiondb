@@ -83,6 +83,16 @@ enum Command {
         #[command(subcommand)]
         command: EmbeddingCommand,
     },
+    /// Browse and manage living topical documents.
+    Docs {
+        #[command(subcommand)]
+        command: DocCommand,
+    },
+    /// Inspect reflection status and runs, or trigger a manual reflection pass.
+    Reflection {
+        #[command(subcommand)]
+        command: ReflectionCommand,
+    },
     Messages {
         #[command(subcommand)]
         command: MessageCommand,
@@ -159,6 +169,10 @@ enum SessionCommand {
     Show {
         id: Uuid,
     },
+    /// Show the distilled reflection summary for a session, if available.
+    Summary {
+        id: Uuid,
+    },
     Messages {
         id: Uuid,
         #[command(flatten)]
@@ -218,6 +232,85 @@ enum EmbeddingCommand {
     },
     Disable {
         id: Uuid,
+    },
+}
+#[derive(Subcommand)]
+enum DocCommand {
+    /// List topical documents (optionally filtered by full-text query or kind).
+    List {
+        #[command(flatten)]
+        page: PageArgs,
+        /// Full-text search across document titles, scopes, and bodies.
+        #[arg(long, alias = "query")]
+        q: Option<String>,
+        /// Filter by kind (domain, cross_cutting, manual).
+        #[arg(long)]
+        kind: Option<DocumentKind>,
+    },
+    /// Show a topical document with wiki links and backlinks.
+    Show { slug: String },
+    /// Create a new topical document from a Markdown file (or stdin with -).
+    Create {
+        #[arg(long)]
+        slug: String,
+        #[arg(long)]
+        title: String,
+        #[arg(long, default_value = "")]
+        scope: String,
+        #[arg(long, default_value = "manual")]
+        kind: DocumentKind,
+        #[arg(long)]
+        file: PathBuf,
+        #[arg(long, default_value = "")]
+        note: String,
+    },
+    /// Update an existing topical document.
+    Update {
+        slug: String,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        scope: Option<String>,
+        #[arg(long)]
+        kind: Option<DocumentKind>,
+        #[arg(long)]
+        file: Option<PathBuf>,
+        #[arg(long)]
+        note: Option<String>,
+        #[arg(long)]
+        expected_version: Option<u32>,
+    },
+    /// Delete a topical document and its revision history.
+    Delete { slug: String },
+    /// List revisions of a topical document, or show a specific version.
+    Revisions {
+        slug: String,
+        #[arg(long)]
+        version: Option<u32>,
+        #[command(flatten)]
+        page: PageArgs,
+    },
+}
+#[derive(Subcommand)]
+enum ReflectionCommand {
+    /// Show the server's active [reflection] configuration and summary/document counts.
+    Status,
+    /// List recent reflection runs.
+    Runs {
+        #[command(flatten)]
+        page: PageArgs,
+    },
+    /// Trigger an immediate bootstrap, fast, or slow reflection run.
+    Run {
+        #[arg(long, default_value = "fast")]
+        mode: ReflectionMode,
+        #[arg(long)]
+        days: Option<u32>,
+        #[arg(long)]
+        idle_minutes: Option<u32>,
+        /// Wait for the run to finish before returning.
+        #[arg(long)]
+        wait: bool,
     },
 }
 
@@ -640,6 +733,15 @@ fn clean(text: &str) -> String {
             }
         })
         .collect()
+}
+async fn read_text_input(path: &PathBuf) -> Result<String> {
+    if path.as_os_str() == "-" {
+        let mut buf = String::new();
+        tokio::io::stdin().read_to_string(&mut buf).await?;
+        Ok(buf)
+    } else {
+        Ok(tokio::fs::read_to_string(path).await?)
+    }
 }
 fn show_message(
     out: &mut dyn Write,
@@ -1134,6 +1236,32 @@ async fn run(args: &Cli) -> Result<()> {
                         )
                     })?;
                 }
+                SessionCommand::Summary { id } => {
+                    let value = client.session_summary(*id).await?;
+                    emit(args, &value, |out| {
+                        writeln!(out, "{} ({})", clean(&value.title), value.session_id)?;
+                        if let Some(v) = &value.venture {
+                            writeln!(out, "Venture: {}", clean(v))?;
+                        }
+                        if let Some(t) = &value.specific_topic {
+                            writeln!(out, "Topic: {}", clean(t))?;
+                        }
+                        writeln!(out, "\n{}", clean(&value.summary))?;
+                        if !value.cross_cutting_surfaces.is_empty() {
+                            writeln!(out, "\nCross-cutting surfaces:")?;
+                            for c in &value.cross_cutting_surfaces {
+                                writeln!(out, "  - {}: {}", clean(&c.surface), clean(&c.note))?;
+                            }
+                        }
+                        if !value.durable_items.is_empty() {
+                            writeln!(out, "\nDurable items:")?;
+                            for item in &value.durable_items {
+                                writeln!(out, "  - [{}] {}", clean(&item.kind), clean(&item.text))?;
+                            }
+                        }
+                        Ok(())
+                    })?;
+                }
                 SessionCommand::Messages {
                     id,
                     page,
@@ -1276,6 +1404,294 @@ async fn run(args: &Cli) -> Result<()> {
                 }
                 Ok(())
             })?;
+        }
+        Command::Docs { command } => {
+            let config = load_config(args).await?;
+            let client = client_for(args, &config)?;
+            match command {
+                DocCommand::List { page, q, kind } => {
+                    let list = client
+                        .docs(&DocumentListOptions {
+                            limit: Some(page.limit),
+                            cursor: page.cursor.clone(),
+                            q: q.clone(),
+                            kind: *kind,
+                        })
+                        .await?;
+                    emit(args, &list, |out| {
+                        if list.data.is_empty() {
+                            writeln!(out, "No topical documents found.")?;
+                            return Ok(());
+                        }
+                        for d in &list.data {
+                            writeln!(
+                                out,
+                                "{}\t[{}]\tv{}\t{} sessions\t{}\t{}",
+                                d.slug,
+                                d.kind,
+                                d.version,
+                                d.session_count,
+                                d.updated_at.format("%Y-%m-%d"),
+                                clean(&d.title)
+                            )?;
+                            if !d.scope.is_empty() {
+                                writeln!(out, "  {}", clean(&d.scope))?;
+                            }
+                        }
+                        Ok(())
+                    })?;
+                }
+                DocCommand::Show { slug } => {
+                    let mut doc = client.doc(slug).await?;
+                    if let Some(base) = config.viewer.base_url() {
+                        doc.body_md = doc
+                            .body_md
+                            .replace("(/messages/", &format!("({base}/messages/"));
+                    }
+                    emit(args, &doc, |out| {
+                        writeln!(out, "{}", doc.body_md.trim_end())?;
+                        if !doc.links_to.is_empty() {
+                            writeln!(
+                                out,
+                                "\nLinks to: {}",
+                                doc.links_to
+                                    .iter()
+                                    .map(|r| r.slug.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            )?;
+                        }
+                        if !doc.referenced_by.is_empty() {
+                            writeln!(
+                                out,
+                                "Referenced by: {}",
+                                doc.referenced_by
+                                    .iter()
+                                    .map(|r| r.slug.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            )?;
+                        }
+                        if let Some(base) = config.viewer.base_url() {
+                            writeln!(out, "Viewer: {base}/docs/{}", doc.slug)?;
+                        }
+                        Ok(())
+                    })?;
+                }
+                DocCommand::Create {
+                    slug,
+                    title,
+                    scope,
+                    kind,
+                    file,
+                    note,
+                } => {
+                    let body_md = read_text_input(file).await?;
+                    let doc = client
+                        .create_doc(&DocumentCreate {
+                            slug: slug.clone(),
+                            title: title.clone(),
+                            scope: scope.clone(),
+                            kind: *kind,
+                            body_md,
+                            change_note: note.clone(),
+                            source_session_ids: Vec::new(),
+                        })
+                        .await?;
+                    emit(args, &doc, |out| {
+                        writeln!(out, "Created {} (v{})", doc.slug, doc.version)
+                    })?;
+                }
+                DocCommand::Update {
+                    slug,
+                    title,
+                    scope,
+                    kind,
+                    file,
+                    note,
+                    expected_version,
+                } => {
+                    let body_md = match file {
+                        Some(path) => Some(read_text_input(path).await?),
+                        None => None,
+                    };
+                    let doc = client
+                        .update_doc(
+                            slug,
+                            &DocumentUpdate {
+                                title: title.clone(),
+                                scope: scope.clone(),
+                                kind: *kind,
+                                body_md,
+                                change_note: note.clone(),
+                                expected_version: *expected_version,
+                                source_session_ids: None,
+                            },
+                        )
+                        .await?;
+                    emit(args, &doc, |out| {
+                        writeln!(out, "Updated {} (v{})", doc.slug, doc.version)
+                    })?;
+                }
+                DocCommand::Delete { slug } => {
+                    client.delete_doc(slug).await?;
+                    emit(args, &json!({"deleted": slug}), |out| {
+                        writeln!(out, "Deleted {slug}")
+                    })?;
+                }
+                DocCommand::Revisions {
+                    slug,
+                    version,
+                    page,
+                } => {
+                    if let Some(v) = version {
+                        let rev = client.doc_revision(slug, *v).await?;
+                        emit(args, &rev, |out| {
+                            writeln!(
+                                out,
+                                "{} v{} ({}, {})\n{}\n\n{}",
+                                slug,
+                                rev.version,
+                                rev.trigger_kind,
+                                rev.created_at.format("%Y-%m-%d %H:%M UTC"),
+                                clean(&rev.change_note),
+                                rev.body_md.trim_end()
+                            )
+                        })?;
+                    } else {
+                        let list = client
+                            .doc_revisions(
+                                slug,
+                                &ListOptions {
+                                    limit: Some(page.limit),
+                                    cursor: page.cursor.clone(),
+                                    harness: None,
+                                },
+                            )
+                            .await?;
+                        emit(args, &list, |out| {
+                            for r in &list.data {
+                                writeln!(
+                                    out,
+                                    "v{}\t{}\t{}\t{}",
+                                    r.version,
+                                    r.trigger_kind,
+                                    r.created_at.format("%Y-%m-%d %H:%M UTC"),
+                                    clean(&r.change_note)
+                                )?;
+                            }
+                            Ok(())
+                        })?;
+                    }
+                }
+            }
+        }
+        Command::Reflection { command } => {
+            let client = client_for(args, &load_config(args).await?)?;
+            match command {
+                ReflectionCommand::Status => {
+                    let st = client.reflection_status().await?;
+                    emit(args, &st, |out| {
+                        writeln!(
+                            out,
+                            "Reflection: {}{}",
+                            if st.enabled { "enabled" } else { "disabled" },
+                            if st.running { " (running)" } else { "" }
+                        )?;
+                        if let Some(model) = &st.model {
+                            writeln!(
+                                out,
+                                "Model: {} @ {}",
+                                clean(model),
+                                clean(st.base_url.as_deref().unwrap_or("unconfigured"))
+                            )?;
+                        }
+                        if let (Some(fast), Some(slow), Some(idle), Some(days)) = (
+                            st.fast_interval_minutes,
+                            st.slow_interval_hours,
+                            st.idle_minutes,
+                            st.lookback_days,
+                        ) {
+                            writeln!(
+                                out,
+                                "Schedule: fast={}m, slow={}h, idle={}m, lookback={}d",
+                                fast, slow, idle, days
+                            )?;
+                        }
+                        writeln!(
+                            out,
+                            "Archive: {} summarized sessions, {} topical documents",
+                            st.summarized_sessions, st.document_count
+                        )?;
+                        Ok(())
+                    })?;
+                }
+                ReflectionCommand::Runs { page } => {
+                    let list = client
+                        .reflection_runs(&ListOptions {
+                            limit: Some(page.limit),
+                            cursor: page.cursor.clone(),
+                            harness: None,
+                        })
+                        .await?;
+                    emit(args, &list, |out| {
+                        for r in &list.data {
+                            writeln!(
+                                out,
+                                "{}\t{}\t{}\t{}\tsessions={}\tcreated={}\tupdated={}",
+                                r.id,
+                                r.mode,
+                                r.status,
+                                r.started_at.format("%Y-%m-%d %H:%M UTC"),
+                                r.sessions_processed,
+                                r.documents_created,
+                                r.documents_updated
+                            )?;
+                            if let Some(s) = &r.summary {
+                                writeln!(out, "  {}", clean(s))?;
+                            }
+                            if let Some(e) = &r.error {
+                                writeln!(out, "  error: {}", clean(e))?;
+                            }
+                        }
+                        Ok(())
+                    })?;
+                }
+                ReflectionCommand::Run {
+                    mode,
+                    days,
+                    idle_minutes,
+                    wait,
+                } => {
+                    let run = client
+                        .trigger_reflection_run(&ReflectionRunRequest {
+                            mode: *mode,
+                            lookback_days: *days,
+                            idle_minutes: *idle_minutes,
+                            wait: *wait,
+                        })
+                        .await?;
+                    emit(args, &run, |out| {
+                        writeln!(
+                            out,
+                            "{}  {}  {}  (sessions={}, created={}, updated={})",
+                            run.id,
+                            run.mode,
+                            run.status,
+                            run.sessions_processed,
+                            run.documents_created,
+                            run.documents_updated
+                        )?;
+                        if let Some(s) = &run.summary {
+                            writeln!(out, "{}", clean(s))?;
+                        }
+                        if let Some(e) = &run.error {
+                            writeln!(out, "error: {}", clean(e))?;
+                        }
+                        Ok(())
+                    })?;
+                }
+            }
         }
         Command::Search(search) => {
             let config = load_config(args).await?;
@@ -1729,5 +2145,56 @@ mod connection_cli_tests {
         let alias = Cli::try_parse_from(["sessiondb", "ui"]).unwrap();
         assert!(matches!(alias.command, Command::Viewer { port: None }));
         assert!(Cli::try_parse_from(["sessiondb", "viewer", "--port", "0"]).is_err());
+
+        let docs_list = Cli::try_parse_from([
+            "sessiondb",
+            "docs",
+            "list",
+            "--q",
+            "queues",
+            "--kind",
+            "domain",
+        ])
+        .unwrap();
+        assert!(matches!(
+            docs_list.command,
+            Command::Docs {
+                command: DocCommand::List {
+                    q: Some(_),
+                    kind: Some(DocumentKind::Domain),
+                    ..
+                }
+            }
+        ));
+        let docs_show =
+            Cli::try_parse_from(["sessiondb", "docs", "show", "review-queues"]).unwrap();
+        assert!(matches!(
+            docs_show.command,
+            Command::Docs {
+                command: DocCommand::Show { .. }
+            }
+        ));
+        let refl_run = Cli::try_parse_from([
+            "sessiondb",
+            "reflection",
+            "run",
+            "--mode",
+            "bootstrap",
+            "--days",
+            "14",
+            "--wait",
+        ])
+        .unwrap();
+        assert!(matches!(
+            refl_run.command,
+            Command::Reflection {
+                command: ReflectionCommand::Run {
+                    mode: ReflectionMode::Bootstrap,
+                    days: Some(14),
+                    wait: true,
+                    ..
+                }
+            }
+        ));
     }
 }
