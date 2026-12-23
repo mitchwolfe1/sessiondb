@@ -12,7 +12,7 @@ use sessiondb_types::{
 use sqlx::{PgPool, Postgres, Row, Transaction, postgres::PgRow};
 use std::collections::{BTreeSet, HashSet};
 use uuid::Uuid;
-pub(crate) use worker::{execute_run, run};
+pub(crate) use worker::{run, start_run};
 
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct SurgicalEdit {

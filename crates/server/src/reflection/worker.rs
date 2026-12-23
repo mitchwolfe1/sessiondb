@@ -17,7 +17,10 @@ use std::{
     sync::{Arc, atomic::Ordering},
     time::Duration,
 };
-use tokio::sync::watch;
+use tokio::{
+    sync::{Semaphore, watch},
+    task::{JoinHandle, JoinSet},
+};
 use uuid::Uuid;
 
 struct RunGuard(Arc<std::sync::atomic::AtomicBool>);
@@ -142,12 +145,13 @@ fn parse_kind(raw: &str) -> DocumentKind {
     }
 }
 
-/// Acquire run guard and execute one reflection cycle, recording its row in `reflection_runs`.
-pub(crate) async fn execute_run(
+/// Acquire run guard, insert the `reflection_runs` row, and spawn the work in a detached task
+/// so client disconnects cannot cancel an in-flight run or leave its row stuck in `running`.
+pub(crate) async fn start_run(
     state: Arc<AppState>,
     config: ReflectionConfig,
     request: ReflectionRunRequest,
-) -> Result<ReflectionRun> {
+) -> Result<(ReflectionRun, JoinHandle<Result<ReflectionRun>>)> {
     if state
         .reflection_running
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -155,65 +159,85 @@ pub(crate) async fn execute_run(
     {
         bail!("reflection_run_in_progress");
     }
-    let _guard = RunGuard(state.reflection_running.clone());
+    let guard = RunGuard(state.reflection_running.clone());
 
     let run_id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO reflection_runs (id, model, mode, status) VALUES ($1, $2, $3, 'running')",
+    let initial_row = sqlx::query(
+        "INSERT INTO reflection_runs (id, model, mode, status) VALUES ($1, $2, $3, 'running')
+         RETURNING *",
     )
     .bind(run_id)
     .bind(&config.model)
     .bind(request.mode.as_str())
-    .execute(&state.pool)
+    .fetch_one(&state.pool)
     .await?;
+    let initial_run = run_from_row(&initial_row)?;
 
-    let outcome = match request.mode {
-        ReflectionMode::Bootstrap => run_bootstrap(&state, &config, &request).await,
-        ReflectionMode::Fast => run_fast(&state, &config, &request).await,
-        ReflectionMode::Slow => run_slow(&state, &config, &request).await,
-    };
+    let handle = tokio::spawn(async move {
+        let _guard = guard;
+        let outcome = match request.mode {
+            ReflectionMode::Bootstrap => run_bootstrap(&state, &config, &request, run_id).await,
+            ReflectionMode::Fast => run_fast(&state, &config, &request, run_id).await,
+            ReflectionMode::Slow => run_slow(&state, &config, &request, run_id).await,
+        };
 
-    match outcome {
-        Ok((sessions_processed, documents_created, documents_updated, summary)) => {
-            let row = sqlx::query(
-                "UPDATE reflection_runs
-                 SET status = 'completed', sessions_processed = $2, documents_created = $3,
-                     documents_updated = $4, summary = $5, finished_at = now()
-                 WHERE id = $1 RETURNING *",
-            )
-            .bind(run_id)
-            .bind(sessions_processed as i32)
-            .bind(documents_created as i32)
-            .bind(documents_updated as i32)
-            .bind(summary)
-            .fetch_one(&state.pool)
-            .await?;
-            Ok(run_from_row(&row)?)
+        match outcome {
+            Ok((sessions_processed, documents_created, documents_updated, summary)) => {
+                let row = sqlx::query(
+                    "UPDATE reflection_runs
+                     SET status = 'completed', sessions_processed = $2, documents_created = $3,
+                         documents_updated = $4, summary = $5, finished_at = now()
+                     WHERE id = $1 RETURNING *",
+                )
+                .bind(run_id)
+                .bind(sessions_processed as i32)
+                .bind(documents_created as i32)
+                .bind(documents_updated as i32)
+                .bind(summary)
+                .fetch_one(&state.pool)
+                .await?;
+                Ok(run_from_row(&row)?)
+            }
+            Err(error) => {
+                let err_text = format!("{error:#}");
+                let row = sqlx::query(
+                    "UPDATE reflection_runs
+                     SET status = 'failed', error = $2, finished_at = now()
+                     WHERE id = $1 RETURNING *",
+                )
+                .bind(run_id)
+                .bind(&err_text)
+                .fetch_one(&state.pool)
+                .await?;
+                tracing::warn!(%run_id, mode = %request.mode, error = %err_text, "reflection run failed");
+                Ok(run_from_row(&row)?)
+            }
         }
-        Err(error) => {
-            let err_text = format!("{error:#}");
-            let row = sqlx::query(
-                "UPDATE reflection_runs
-                 SET status = 'failed', error = $2, finished_at = now()
-                 WHERE id = $1 RETURNING *",
-            )
-            .bind(run_id)
-            .bind(&err_text)
-            .fetch_one(&state.pool)
-            .await?;
-            tracing::warn!(%run_id, mode = %request.mode, error = %err_text, "reflection run failed");
-            Ok(run_from_row(&row)?)
-        }
-    }
+    });
+
+    Ok((initial_run, handle))
+}
+
+/// Acquire run guard and execute one reflection cycle to completion.
+pub(crate) async fn execute_run(
+    state: Arc<AppState>,
+    config: ReflectionConfig,
+    request: ReflectionRunRequest,
+) -> Result<ReflectionRun> {
+    let (_, handle) = start_run(state, config, request).await?;
+    handle
+        .await
+        .map_err(|err| anyhow!("reflection task panicked: {err}"))?
 }
 
 /// Digest all settled sessions in the lookback window that are missing or behind their latest message sequence.
 async fn digest_pending_sessions(
-    state: &AppState,
+    state: &Arc<AppState>,
     profile: &ReflectionConfig,
     lookback_days: u32,
     idle_minutes: u32,
     max_sessions: i64,
+    run_id: Uuid,
 ) -> Result<Vec<SessionSummary>> {
     let since = Utc::now() - ChronoDuration::days(i64::from(lookback_days));
     let settled_before = Utc::now() - ChronoDuration::minutes(i64::from(idle_minutes));
@@ -240,7 +264,16 @@ async fn digest_pending_sessions(
     .fetch_all(&state.pool)
     .await?;
 
-    let mut digested = Vec::new();
+    struct PendingDigest {
+        session_id: Uuid,
+        native_title: String,
+        updated_at: DateTime<Utc>,
+        max_seq: i64,
+        valid_message_ids: HashSet<Uuid>,
+        user_prompt: String,
+    }
+
+    let mut queue = Vec::new();
     for row in candidates {
         let session_id: Uuid = row.try_get("id")?;
         let native_title: String = row.try_get("title")?;
@@ -310,129 +343,166 @@ async fn digest_pending_sessions(
             cwd.as_deref().unwrap_or("unknown"),
             formatted.text
         );
-
-        let json_val = match state
-            .reflection_client
-            .chat_json(
-                profile,
-                prompts::DIGEST_SYSTEM,
-                &user_prompt,
-                2048,
-                Some(0.15),
-            )
-            .await
-        {
-            Ok(val) => val,
-            Err(err) => {
-                tracing::warn!(%session_id, %err, "failed to digest session; skipping for retry");
-                continue;
-            }
-        };
-        let payload: DigestPayload = match serde_json::from_value(json_val) {
-            Ok(p) => p,
-            Err(err) => {
-                tracing::warn!(%session_id, %err, "invalid digest payload; skipping for retry");
-                continue;
-            }
-        };
-
-        let surfaces: Vec<CrossCuttingSurface> = payload
-            .cross_cutting_surfaces
-            .into_iter()
-            .filter(|s| !s.surface.trim().is_empty())
-            .map(|s| CrossCuttingSurface {
-                surface: s.surface,
-                note: s.note,
-                message_id: s
-                    .message_id
-                    .as_deref()
-                    .and_then(|v| Uuid::parse_str(v).ok())
-                    .filter(|id| formatted.valid_message_ids.contains(id)),
-            })
-            .collect();
-
-        let items: Vec<DurableItem> = payload
-            .durable_items
-            .into_iter()
-            .filter(|i| !i.text.trim().is_empty())
-            .map(|i| DurableItem {
-                kind: if i.kind.is_empty() {
-                    "note".into()
-                } else {
-                    i.kind
-                },
-                text: i.text,
-                message_id: i
-                    .message_id
-                    .as_deref()
-                    .and_then(|v| Uuid::parse_str(v).ok())
-                    .filter(|id| formatted.valid_message_ids.contains(id)),
-            })
-            .collect();
-
-        let mut keys: Vec<Uuid> = payload
-            .key_message_ids
-            .into_iter()
-            .filter_map(|v| Uuid::parse_str(&v).ok())
-            .filter(|id| formatted.valid_message_ids.contains(id))
-            .collect();
-        if keys.is_empty()
-            && let Some(first) = formatted.valid_message_ids.iter().next().copied()
-        {
-            keys.push(first);
-        }
-
-        let title = if payload.title.trim().is_empty() {
-            native_title.clone()
-        } else {
-            payload.title.trim().to_owned()
-        };
-        let summary_row = sqlx::query(
-            "INSERT INTO session_summaries
-                (session_id, model, last_message_seq, skipped, skip_reason, title, venture,
-                 specific_topic, summary, work_patterns, cross_cutting_surfaces, durable_items,
-                 key_message_ids, source_updated_at, updated_at)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,now())
-             ON CONFLICT (session_id) DO UPDATE SET
-                model = EXCLUDED.model,
-                last_message_seq = EXCLUDED.last_message_seq,
-                skipped = EXCLUDED.skipped,
-                skip_reason = EXCLUDED.skip_reason,
-                title = EXCLUDED.title,
-                venture = EXCLUDED.venture,
-                specific_topic = EXCLUDED.specific_topic,
-                summary = EXCLUDED.summary,
-                work_patterns = EXCLUDED.work_patterns,
-                cross_cutting_surfaces = EXCLUDED.cross_cutting_surfaces,
-                durable_items = EXCLUDED.durable_items,
-                key_message_ids = EXCLUDED.key_message_ids,
-                source_updated_at = EXCLUDED.source_updated_at,
-                updated_at = now()
-             RETURNING *",
-        )
-        .bind(session_id)
-        .bind(&profile.model)
-        .bind(formatted.max_sequence.max(max_seq))
-        .bind(payload.skip)
-        .bind(payload.skip_reason)
-        .bind(&title)
-        .bind(payload.venture)
-        .bind(payload.specific_topic)
-        .bind(payload.summary)
-        .bind(&payload.work_patterns)
-        .bind(serde_json::to_value(&surfaces)?)
-        .bind(serde_json::to_value(&items)?)
-        .bind(&keys)
-        .bind(updated_at)
-        .fetch_one(&state.pool)
-        .await?;
-
-        let summary = summary_from_row(&summary_row)?;
-        if !summary.skipped {
-            digested.push(summary);
-        }
+        queue.push(PendingDigest {
+            session_id,
+            native_title,
+            updated_at,
+            max_seq: formatted.max_sequence.max(max_seq),
+            valid_message_ids: formatted.valid_message_ids,
+            user_prompt,
+        });
     }
 
+    let semaphore = Arc::new(Semaphore::new(6));
+    let mut join_set: JoinSet<Result<Option<SessionSummary>>> = JoinSet::new();
+    for item in queue {
+        let permit = semaphore.clone().acquire_owned().await?;
+        let state_c = Arc::clone(state);
+        let profile_c = profile.clone();
+        join_set.spawn(async move {
+            let _permit = permit;
+            let json_val = match state_c
+                .reflection_client
+                .chat_json(
+                    &profile_c,
+                    prompts::DIGEST_SYSTEM,
+                    &item.user_prompt,
+                    2048,
+                    Some(0.15),
+                )
+                .await
+            {
+                Ok(val) => val,
+                Err(err) => {
+                    tracing::warn!(session_id = %item.session_id, %err, "failed to digest session; skipping for retry");
+                    return Ok(None);
+                }
+            };
+            let payload: DigestPayload = match serde_json::from_value(json_val) {
+                Ok(p) => p,
+                Err(err) => {
+                    tracing::warn!(session_id = %item.session_id, %err, "invalid digest payload; skipping for retry");
+                    return Ok(None);
+                }
+            };
+
+            let surfaces: Vec<CrossCuttingSurface> = payload
+                .cross_cutting_surfaces
+                .into_iter()
+                .filter(|s| !s.surface.trim().is_empty())
+                .map(|s| CrossCuttingSurface {
+                    surface: s.surface,
+                    note: s.note,
+                    message_id: s
+                        .message_id
+                        .as_deref()
+                        .and_then(|v| Uuid::parse_str(v).ok())
+                        .filter(|id| item.valid_message_ids.contains(id)),
+                })
+                .collect();
+
+            let items: Vec<DurableItem> = payload
+                .durable_items
+                .into_iter()
+                .filter(|i| !i.text.trim().is_empty())
+                .map(|i| DurableItem {
+                    kind: if i.kind.is_empty() {
+                        "note".into()
+                    } else {
+                        i.kind
+                    },
+                    text: i.text,
+                    message_id: i
+                        .message_id
+                        .as_deref()
+                        .and_then(|v| Uuid::parse_str(v).ok())
+                        .filter(|id| item.valid_message_ids.contains(id)),
+                })
+                .collect();
+
+            let mut keys: Vec<Uuid> = payload
+                .key_message_ids
+                .into_iter()
+                .filter_map(|v| Uuid::parse_str(&v).ok())
+                .filter(|id| item.valid_message_ids.contains(id))
+                .collect();
+            if keys.is_empty()
+                && let Some(first) = item.valid_message_ids.iter().next().copied()
+            {
+                keys.push(first);
+            }
+
+            let title = if payload.title.trim().is_empty() {
+                item.native_title.clone()
+            } else {
+                payload.title.trim().to_owned()
+            };
+            let summary_row = sqlx::query(
+                "INSERT INTO session_summaries
+                    (session_id, model, last_message_seq, skipped, skip_reason, title, venture,
+                     specific_topic, summary, work_patterns, cross_cutting_surfaces, durable_items,
+                     key_message_ids, source_updated_at, updated_at)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,now())
+                 ON CONFLICT (session_id) DO UPDATE SET
+                    model = EXCLUDED.model,
+                    last_message_seq = EXCLUDED.last_message_seq,
+                    skipped = EXCLUDED.skipped,
+                    skip_reason = EXCLUDED.skip_reason,
+                    title = EXCLUDED.title,
+                    venture = EXCLUDED.venture,
+                    specific_topic = EXCLUDED.specific_topic,
+                    summary = EXCLUDED.summary,
+                    work_patterns = EXCLUDED.work_patterns,
+                    cross_cutting_surfaces = EXCLUDED.cross_cutting_surfaces,
+                    durable_items = EXCLUDED.durable_items,
+                    key_message_ids = EXCLUDED.key_message_ids,
+                    source_updated_at = EXCLUDED.source_updated_at,
+                    updated_at = now()
+                 RETURNING *",
+            )
+            .bind(item.session_id)
+            .bind(&profile_c.model)
+            .bind(item.max_seq)
+            .bind(payload.skip)
+            .bind(payload.skip_reason)
+            .bind(&title)
+            .bind(payload.venture)
+            .bind(payload.specific_topic)
+            .bind(payload.summary)
+            .bind(&payload.work_patterns)
+            .bind(serde_json::to_value(&surfaces)?)
+            .bind(serde_json::to_value(&items)?)
+            .bind(&keys)
+            .bind(item.updated_at)
+            .fetch_one(&state_c.pool)
+            .await?;
+
+            let _ = sqlx::query(
+                "UPDATE reflection_runs SET sessions_processed = sessions_processed + 1 WHERE id = $1",
+            )
+            .bind(run_id)
+            .execute(&state_c.pool)
+            .await;
+
+            let summary = summary_from_row(&summary_row)?;
+            if summary.skipped {
+                Ok(None)
+            } else {
+                Ok(Some(summary))
+            }
+        });
+    }
+
+    let mut digested = Vec::new();
+    while let Some(res) = join_set.join_next().await {
+        match res {
+            Ok(Ok(Some(summary))) => digested.push(summary),
+            Ok(Ok(None)) => {}
+            Ok(Err(err)) => return Err(err),
+            Err(join_err) => return Err(anyhow!("digest worker panicked: {join_err}")),
+        }
+    }
+    digested.sort_by_key(|s| s.source_updated_at);
     Ok(digested)
 }
 
@@ -719,13 +789,15 @@ async fn synthesize_and_save_topic(
 }
 
 async fn run_bootstrap(
-    state: &AppState,
+    state: &Arc<AppState>,
     profile: &ReflectionConfig,
     request: &ReflectionRunRequest,
+    run_id: Uuid,
 ) -> Result<(usize, usize, usize, String)> {
     let lookback = request.lookback_days.unwrap_or(profile.lookback_days);
     let idle = request.idle_minutes.unwrap_or(profile.idle_minutes);
-    let newly_digested = digest_pending_sessions(state, profile, lookback, idle, 200).await?;
+    let newly_digested =
+        digest_pending_sessions(state, profile, lookback, idle, 400, run_id).await?;
     let summaries = load_recent_summaries(&state.pool, lookback).await?;
     if summaries.is_empty() {
         return Ok((
@@ -771,48 +843,79 @@ async fn run_bootstrap(
         .await?;
     let plan: BootstrapPlan = serde_json::from_value(plan_val)?;
 
+    let mut seen_slugs = HashSet::new();
     let valid_topics: Vec<&PlannedTopic> = plan
         .topics
         .iter()
-        .filter(|t| is_valid_document_slug(&t.slug) && !t.title.trim().is_empty())
+        .filter(|t| {
+            is_valid_document_slug(&t.slug)
+                && !t.title.trim().is_empty()
+                && seen_slugs.insert(t.slug.clone())
+        })
         .collect();
     let directory: Vec<(String, String, String)> = valid_topics
         .iter()
         .map(|t| (t.slug.clone(), t.title.clone(), t.scope.clone()))
         .collect();
 
-    let mut created_count = 0usize;
-    let mut updated_count = 0usize;
+    let semaphore = Arc::new(Semaphore::new(4));
+    let mut join_set: JoinSet<Result<bool>> = JoinSet::new();
     for topic in valid_topics {
-        let mut s_list: Vec<&SessionSummary> = topic
+        let mut s_list: Vec<SessionSummary> = topic
             .session_ids
             .iter()
             .filter_map(|v| Uuid::parse_str(v).ok())
-            .filter_map(|id| by_id.get(&id).copied())
+            .filter_map(|id| by_id.get(&id).copied().cloned())
             .collect();
         if s_list.is_empty() {
             continue;
         }
         s_list.sort_by_key(|s| s.source_updated_at);
-        let created = synthesize_and_save_topic(
-            state,
-            profile,
-            &topic.slug,
-            &topic.title,
-            &topic.scope,
-            parse_kind(&topic.kind),
-            &s_list,
-            &directory,
-            &plan.canonical_ownership_rules,
-            None,
-            RevisionTrigger::Bootstrap,
-            "Initial bootstrap synthesis",
-        )
-        .await?;
-        if created {
-            created_count += 1;
-        } else {
-            updated_count += 1;
+        let permit = semaphore.clone().acquire_owned().await?;
+        let state_c = Arc::clone(state);
+        let profile_c = profile.clone();
+        let slug = topic.slug.clone();
+        let title = topic.title.clone();
+        let scope = topic.scope.clone();
+        let kind = parse_kind(&topic.kind);
+        let dir_c = directory.clone();
+        let rules_c = plan.canonical_ownership_rules.clone();
+        join_set.spawn(async move {
+            let _permit = permit;
+            let refs: Vec<&SessionSummary> = s_list.iter().collect();
+            let created = synthesize_and_save_topic(
+                &state_c,
+                &profile_c,
+                &slug,
+                &title,
+                &scope,
+                kind,
+                &refs,
+                &dir_c,
+                &rules_c,
+                None,
+                RevisionTrigger::Bootstrap,
+                "Initial bootstrap synthesis",
+            )
+            .await?;
+            let sql = if created {
+                "UPDATE reflection_runs SET documents_created = documents_created + 1 WHERE id = $1"
+            } else {
+                "UPDATE reflection_runs SET documents_updated = documents_updated + 1 WHERE id = $1"
+            };
+            let _ = sqlx::query(sql).bind(run_id).execute(&state_c.pool).await;
+            Ok(created)
+        });
+    }
+
+    let mut created_count = 0usize;
+    let mut updated_count = 0usize;
+    while let Some(res) = join_set.join_next().await {
+        match res {
+            Ok(Ok(true)) => created_count += 1,
+            Ok(Ok(false)) => updated_count += 1,
+            Ok(Err(err)) => return Err(err),
+            Err(join_err) => return Err(anyhow!("synthesis worker panicked: {join_err}")),
         }
     }
     resync_all_document_links(&state.pool).await?;
@@ -831,13 +934,15 @@ async fn run_bootstrap(
 }
 
 async fn run_fast(
-    state: &AppState,
+    state: &Arc<AppState>,
     profile: &ReflectionConfig,
     request: &ReflectionRunRequest,
+    run_id: Uuid,
 ) -> Result<(usize, usize, usize, String)> {
     let lookback = request.lookback_days.unwrap_or(profile.lookback_days);
     let idle = request.idle_minutes.unwrap_or(profile.idle_minutes);
-    let newly_digested = digest_pending_sessions(state, profile, lookback, idle, 50).await?;
+    let newly_digested =
+        digest_pending_sessions(state, profile, lookback, idle, 50, run_id).await?;
     if newly_digested.is_empty() {
         return Ok((0, 0, 0, "No newly settled sessions to reflect.".into()));
     }
@@ -1011,13 +1116,15 @@ async fn run_fast(
 }
 
 async fn run_slow(
-    state: &AppState,
+    state: &Arc<AppState>,
     profile: &ReflectionConfig,
     request: &ReflectionRunRequest,
+    run_id: Uuid,
 ) -> Result<(usize, usize, usize, String)> {
     let lookback = request.lookback_days.unwrap_or(profile.lookback_days);
     let idle = request.idle_minutes.unwrap_or(profile.idle_minutes);
-    let _newly_digested = digest_pending_sessions(state, profile, lookback, idle, 100).await?;
+    let _newly_digested =
+        digest_pending_sessions(state, profile, lookback, idle, 400, run_id).await?;
 
     let summaries = load_recent_summaries(&state.pool, lookback).await?;
     if summaries.is_empty() {
@@ -1031,7 +1138,7 @@ async fn run_slow(
 
     let docs = load_all_docs(&state.pool).await?;
     if docs.is_empty() {
-        return run_bootstrap(state, profile, request).await;
+        return run_bootstrap(state, profile, request, run_id).await;
     }
 
     let by_id: HashMap<Uuid, &SessionSummary> =

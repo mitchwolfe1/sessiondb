@@ -1,8 +1,6 @@
 use super::*;
 use crate::reflection;
-use sessiondb_types::{
-    ListOptions, ReflectionRun, ReflectionRunRequest, ReflectionRunStatus, ReflectionStatus,
-};
+use sessiondb_types::{ListOptions, ReflectionRun, ReflectionRunRequest, ReflectionStatus};
 use std::sync::atomic::Ordering;
 
 pub(super) async fn status(
@@ -116,43 +114,24 @@ pub(super) async fn trigger_run(
         ));
     };
 
-    if request.wait {
-        match reflection::execute_run(state, cfg, request).await {
-            Ok(run) => Ok((StatusCode::OK, Json(run)).into_response()),
-            Err(err) if err.to_string().contains("reflection_run_in_progress") => {
-                Err(ApiError::conflict(
-                    "reflection_run_in_progress",
-                    "Another reflection run is already in progress.",
-                ))
-            }
-            Err(err) => Err(ApiError::internal(err)),
-        }
-    } else {
-        if state.reflection_running.load(Ordering::SeqCst) {
+    let (initial_run, handle) = match reflection::start_run(state, cfg, request.clone()).await {
+        Ok(started) => started,
+        Err(err) if err.to_string().contains("reflection_run_in_progress") => {
             return Err(ApiError::conflict(
                 "reflection_run_in_progress",
                 "Another reflection run is already in progress.",
             ));
         }
-        let placeholder = ReflectionRun {
-            id: Uuid::new_v4(),
-            model: Some(cfg.model.clone()),
-            mode: request.mode,
-            status: ReflectionRunStatus::Running,
-            sessions_processed: 0,
-            documents_created: 0,
-            documents_updated: 0,
-            summary: Some("Reflection run queued in background.".into()),
-            error: None,
-            started_at: Utc::now(),
-            finished_at: None,
-        };
-        let state_bg = state.clone();
-        tokio::spawn(async move {
-            if let Err(err) = reflection::execute_run(state_bg, cfg, request).await {
-                tracing::warn!(%err, "background triggered reflection run failed");
-            }
-        });
-        Ok((StatusCode::ACCEPTED, Json(placeholder)).into_response())
+        Err(err) => return Err(ApiError::internal(err)),
+    };
+
+    if request.wait {
+        match handle.await {
+            Ok(Ok(run)) => Ok((StatusCode::OK, Json(run)).into_response()),
+            Ok(Err(err)) => Err(ApiError::internal(err)),
+            Err(join_err) => Err(ApiError::internal(anyhow::anyhow!(join_err))),
+        }
+    } else {
+        Ok((StatusCode::ACCEPTED, Json(initial_run)).into_response())
     }
 }

@@ -1663,14 +1663,32 @@ async fn run(args: &Cli) -> Result<()> {
                     idle_minutes,
                     wait,
                 } => {
-                    let run = client
+                    let mut run = client
                         .trigger_reflection_run(&ReflectionRunRequest {
                             mode: *mode,
                             lookback_days: *days,
                             idle_minutes: *idle_minutes,
-                            wait: *wait,
+                            // Always launch detached on the server and poll for completion when
+                            // `--wait` is requested so long runs never hit HTTP client timeouts.
+                            wait: false,
                         })
                         .await?;
+                    if *wait {
+                        while run.status == sessiondb_types::ReflectionRunStatus::Running {
+                            tokio::time::sleep(Duration::from_secs(2)).await;
+                            let page = client
+                                .reflection_runs(&ListOptions {
+                                    limit: Some(20),
+                                    ..ListOptions::default()
+                                })
+                                .await?;
+                            if let Some(updated) = page.data.into_iter().find(|r| r.id == run.id) {
+                                run = updated;
+                            } else {
+                                break;
+                            }
+                        }
+                    }
                     emit(args, &run, |out| {
                         writeln!(
                             out,
